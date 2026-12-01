@@ -8,6 +8,10 @@ import { db } from "../src/db";
 import { jvs, memberships, users } from "../src/db/schema";
 import { createJv } from "../src/services/admin";
 import { hashPassword, temporaryPassword } from "../src/lib/passwords";
+import { audit } from "../src/lib/audit";
+
+// The Super Admin first signed in with this address; it moved to the official Earldeign mailbox.
+const LEGACY_SUPER_ADMIN_EMAIL = "tembanitich@outlook.com";
 
 async function ensureUser(email: string, name: string, title: string, superAdmin: boolean) {
   const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
@@ -20,8 +24,29 @@ async function ensureUser(email: string, name: string, title: string, superAdmin
   return n;
 }
 
+/**
+ * If the Super Admin still has the old address and nobody has the new one yet, rename that account
+ * (password and two-factor are kept) instead of creating a second Super Admin.
+ */
+async function moveSuperAdminEmail(to: string) {
+  const target = to.toLowerCase();
+  if (target === LEGACY_SUPER_ADMIN_EMAIL) return;
+  const [taken] = await db.select().from(users).where(sql`lower(${users.email}) = ${target}`);
+  if (taken) return;
+  const [old] = await db.select().from(users).where(sql`lower(${users.email}) = ${LEGACY_SUPER_ADMIN_EMAIL}`);
+  if (!old || !old.isSuperAdmin) return;
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ email: target }).where(eq(users.id, old.id));
+    await audit(tx, { actorId: null, action: "user.email_changed", entityType: "user", entityId: old.id,
+      before: { email: old.email }, after: { email: target, by: "seed: Super Admin moved to official mailbox" } });
+  });
+  console.log(`moved Super Admin ${old.email} -> ${target} (password and two-factor kept)`);
+}
+
 async function main() {
-  const sa = await ensureUser(process.env.SEED_SUPER_ADMIN_EMAIL ?? "tembanitich@outlook.com", "Tich Tembani (Super Admin)", "Super Admin", true);
+  const saEmail = process.env.SEED_SUPER_ADMIN_EMAIL ?? "tich@earldeign.com";
+  await moveSuperAdminEmail(saEmail);
+  const sa = await ensureUser(saEmail, "Tich Tembani (Super Admin)", "Super Admin", true);
   const cto = await ensureUser(process.env.SEED_CTO_EMAIL ?? "tich@bulliongroup.co.zw", "Tich Tembani", "CTO", false);
   let [jv] = await db.select().from(jvs).where(eq(jvs.code, "bullion"));
   if (!jv) {

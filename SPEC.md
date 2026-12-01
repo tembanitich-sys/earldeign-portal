@@ -85,7 +85,7 @@ The portal is **multi-JV** from day one. Bullion Technologies is the first JV. F
 ### 4.4 Seed users
 | Email | Role |
 |---|---|
-| tembanitich@outlook.com | Super Admin |
+| tich@earldeign.com | Super Admin |
 | tich@bulliongroup.co.zw | CTO, Bullion Technologies JV |
 
 Other users are created by the Super Admin after deployment. First login forces password change and 2FA enrolment.
