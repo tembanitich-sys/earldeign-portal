@@ -30,8 +30,16 @@ class LocalStorage implements Storage {
 class BlobStorage implements Storage {
   async put(key: string, data: Buffer, mime: string) {
     const { put } = await import("@vercel/blob");
-    const r = await put(key, data, { access: "private", contentType: mime, addRandomSuffix: true });
-    return r.pathname;
+    try {
+      const r = await put(key, data, { access: "private", contentType: mime, addRandomSuffix: true });
+      return r.pathname;
+    } catch (e) {
+      const msg = (e as Error).message ?? "";
+      const { DomainError } = await import("./errors");
+      if (/credentials|token/i.test(msg)) throw new DomainError("File storage is not connected to the portal yet, so nothing was uploaded. In Vercel, create a Blob store under Storage, connect it to this project, and redeploy.");
+      if (/private/i.test(msg)) throw new DomainError("The connected Blob store does not allow private files. Connect a Blob store created with private access.");
+      throw e;
+    }
   }
   async get(key: string) {
     const { get } = await import("@vercel/blob");
