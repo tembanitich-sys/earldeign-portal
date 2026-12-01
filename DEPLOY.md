@@ -63,3 +63,10 @@ SMS_SENDER_ID=<approved sender ID, max 11 letters/digits, e.g. EarldeignJV>
 ```
 Redeploy after changing variables, then use **Send test SMS** on a user's page. The reply from Econet is shown
 (code 000 means accepted). SMS text is plain ASCII and kept to one 160-character message including the link.
+
+## Region
+
+Everything runs in Frankfurt. `vercel.json` pins the app's functions to `fra1`.
+The Neon database must be created in AWS Frankfurt (eu-central-1) and the Blob
+store in Frankfurt (fra1). Neon has no Africa region, and a database's region
+cannot be changed after creation, so pick Frankfurt when creating it.
