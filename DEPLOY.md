@@ -70,3 +70,11 @@ Everything runs in Frankfurt. `vercel.json` pins the app's functions to `fra1`.
 The Neon database must be created in AWS Frankfurt (eu-central-1) and the Blob
 store in Frankfurt (fra1). Neon has no Africa region, and a database's region
 cannot be changed after creation, so pick Frankfurt when creating it.
+
+## Super Admin locked out (break-glass reset)
+
+1. In Vercel, add `SUPER_ADMIN_RESET` with any new value (for example today's date). Add
+   `SUPER_ADMIN_RESET_2FA=on` only if the authenticator is also lost.
+2. Redeploy. The build sets the Super Admin password to `SEED_INITIAL_PASSWORD` (must be changed at
+   sign-in), clears the lockout and ends all sessions. It is audited and runs once per value.
+3. Sign in, set a new password, then delete both variables.
