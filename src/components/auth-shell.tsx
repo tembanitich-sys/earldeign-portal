@@ -14,7 +14,7 @@ export async function AuthShell({ title, intro, children, jv }: { title: string;
             : <div className="auth-jv-name">{brand.companyName}</div>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img className="auth-logo" src="/brand/earldeign-compact-lockup-light.svg" alt="Earldeign Investments" width={300} height={64} />
+          <img className="auth-logo" src="/brand/earldeign-compact-lockup-light.png" alt="Earldeign Investments" width={300} height={60} />
         )}
         <div className="panel">
           <h1>{title}</h1>
