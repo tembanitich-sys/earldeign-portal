@@ -56,7 +56,7 @@ with sync_playwright() as p:
     pp = b
 
     step("Super Admin first sign-in, password change, 2FA enrolment")
-    sa, sp = login(pp, "tembanitich@outlook.com", "ChangeMe!2026", "SuperAdmin2026pw")
+    sa, sp = login(pp, "tich@earldeign.com", "ChangeMe!2026", "Super#Admin2026")
     assert sp.url.endswith("/admin"), sp.url
     sp.screenshot(path=f"{SHOTS}/01-admin-jvs.png", full_page=True)
     sp.click("text=Bullion Technologies JV")
@@ -70,7 +70,7 @@ with sync_playwright() as p:
     lg.screenshot(path=f"{SHOTS}/02b-jv-login.png"); _lc.close()
 
     step("CTO first sign-in (no 2FA required for CTO)")
-    cto, cp = login(pp, "tich@bulliongroup.co.zw", "ChangeMe!2026", "CtoPassword2026")
+    cto, cp = login(pp, "tich@bulliongroup.co.zw", "ChangeMe!2026", "Cto#Harare2026")
     assert "/j/bullion" in cp.url, cp.url
     assert cp.locator(".nav-brand img").count() == 1, "JV logo missing in sidebar"
     cp.screenshot(path=f"{SHOTS}/03-cto-dashboard-empty.png")

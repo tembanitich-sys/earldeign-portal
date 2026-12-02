@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db";
+import { PASSWORD_HINT } from "@/lib/passwords";
 import { AuthShell } from "@/components/auth-shell";
 import { ActionForm, Submit } from "@/components/forms";
 import { resetTokenValid } from "@/services/password-reset";
@@ -23,7 +24,7 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
       <ActionForm action={resetPasswordAction}>
         <input type="hidden" name="token" value={token} />
         {jv ? <input type="hidden" name="jv" value={jv} /> : null}
-        <div className="field"><label htmlFor="next">New password</label><input id="next" name="next" type="password" autoComplete="new-password" required /><span className="hint">At least 12 characters, with letters and a number.</span></div>
+        <div className="field"><label htmlFor="next">New password</label><input id="next" name="next" type="password" autoComplete="new-password" required /><span className="hint">{PASSWORD_HINT}</span></div>
         <div className="field"><label htmlFor="confirm">Confirm new password</label><input id="confirm" name="confirm" type="password" autoComplete="new-password" required /></div>
         <div className="form-actions"><Submit>Save new password</Submit></div>
       </ActionForm>

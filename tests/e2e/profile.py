@@ -8,8 +8,8 @@ B="http://localhost:3000"
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     pg = b.new_page(viewport={"width":1440,"height":1000})
-    pg.goto(B+"/login"); pg.fill("#email","tembanitich@outlook.com"); pg.fill("#password","ChangeMe!2026"); pg.click("button[type=submit]"); pg.wait_for_timeout(2500)
-    pg.fill("#current","ChangeMe!2026"); pg.fill("#next","SuperAdmin2026pw"); pg.fill("#confirm","SuperAdmin2026pw"); pg.click("button[type=submit]"); pg.wait_for_timeout(3000)
+    pg.goto(B+"/login"); pg.fill("#email","tich@earldeign.com"); pg.fill("#password","ChangeMe!2026"); pg.click("button[type=submit]"); pg.wait_for_timeout(2500)
+    pg.fill("#current","ChangeMe!2026"); pg.fill("#next","Super#Admin2026"); pg.fill("#confirm","Super#Admin2026"); pg.click("button[type=submit]"); pg.wait_for_timeout(3000)
     sec = pg.locator("code.secret").inner_text().replace(" ",""); pg.fill("#code", totp(sec)); pg.click("button[type=submit]"); pg.wait_for_timeout(3000)
     pg.goto(B+"/admin/users"); pg.click("text=Chipo Clerk"); pg.wait_for_timeout(1500)
     pg.fill("#email","chipo.clerk@earldeign.com"); pg.fill("#phone","0772 111 222"); pg.click("button:has-text('Save')"); pg.wait_for_timeout(2500)

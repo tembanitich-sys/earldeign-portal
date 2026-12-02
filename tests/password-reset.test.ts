@@ -8,7 +8,7 @@ import { makeUser } from "./helpers";
 
 const BASE = "https://portal.example";
 const tokenOf = (text: string) => new URL(text.match(/https:\S+/)![0]).searchParams.get("token")!;
-const NEW_PW = "New-password-2026";
+const NEW_PW = "Harare#Sunset7";
 
 async function request(email: string, ip = `10.0.0.${Math.floor(Math.random() * 250)}`) {
   return requestPasswordReset(db, { email, ip, baseUrl: BASE });
@@ -40,7 +40,7 @@ describe("Forgotten password by email link", () => {
     const u = await makeUser("Reset Twice");
     const token = tokenOf((await request(u.email))!.text);
     await completePasswordReset(db, { token, next: NEW_PW, confirm: NEW_PW, ip: null });
-    await expect(completePasswordReset(db, { token, next: "Another-pass-2026", confirm: "Another-pass-2026", ip: null })).rejects.toThrow(/expired or was already used/);
+    await expect(completePasswordReset(db, { token, next: "Another#Pass26", confirm: "Another#Pass26", ip: null })).rejects.toThrow(/expired or was already used/);
     expect(await resetTokenValid(db, token)).toBe(false);
   });
 
@@ -92,8 +92,10 @@ describe("Forgotten password by email link", () => {
   it("enforces the password rules and matching confirmation", async () => {
     const u = await makeUser("Reset Policy");
     const token = tokenOf((await request(u.email))!.text);
-    await expect(completePasswordReset(db, { token, next: "short1", confirm: "short1", ip: null })).rejects.toThrow(/12 characters/);
-    await expect(completePasswordReset(db, { token, next: NEW_PW, confirm: "different-2026x", ip: null })).rejects.toThrow(/do not match/);
+    await expect(completePasswordReset(db, { token, next: "short1", confirm: "short1", ip: null })).rejects.toThrow(/at least 8 characters, a capital letter and a special character/);
+    await expect(completePasswordReset(db, { token, next: "longenough1!", confirm: "longenough1!", ip: null })).rejects.toThrow(/needs a capital letter\./);
+    await expect(completePasswordReset(db, { token, next: "Bullion2026!", confirm: "Bullion2026!", ip: null })).rejects.toThrow(/easily guessed/);
+    await expect(completePasswordReset(db, { token, next: NEW_PW, confirm: "Different#2026", ip: null })).rejects.toThrow(/do not match/);
     expect(await resetTokenValid(db, token)).toBe(true);
   });
 });
