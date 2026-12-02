@@ -21,3 +21,10 @@
 | 17 | Notifications go out three ways: in the portal, by email (SMTP), and by SMS for items needing action and for decisions. "Invoice issued" and "receipt recorded" are email only | Keeps SMS short and limited to things a person must act on. Delivery happens after the database commit, so a failed email or SMS never blocks the work. |
 | 18 | SMS gateway is configured with environment variables (`SMS_*`), not hard-coded | Econet's API details are pending; switching to another provider needs no code change. Sender ID is limited to 11 letters or digits. |
 | 19 | Hard rule: one person holds at most one role per JV, enforced by a unique database index. Roles are set with one field per JV on the user's Account panel and when creating the user | Lean, auditable JVs; no doubled-up access. Cover for absence by changing the role for the period (audited), not by adding a second one. Migration 0004 removed extra roles, keeping the most recently given one, and logged each removal. |
+
+20. **Self-service password reset by email link** (Dec 2026). Any user can reset a forgotten password from the
+    sign-in page; no technical step or Super Admin needed. The reply never reveals whether an email is registered;
+    links are single-use, expire in 30 minutes, are stored only as a hash, and are limited to 3 per account and
+    10 requests per IP per hour. A reset clears the lockout, signs out every session and emails a "password
+    changed" notice. It does **not** bypass two-factor: a lost authenticator still needs the Super Admin. The
+    build-time `SUPER_ADMIN_RESET` remains only as a last resort if email itself is down.

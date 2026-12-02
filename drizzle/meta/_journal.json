@@ -36,6 +36,13 @@
       "when": 1795526161519,
       "tag": "0004_one_role_per_jv",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796198125438,
+      "tag": "0005_password_resets",
+      "breakpoints": true
     }
   ]
 }

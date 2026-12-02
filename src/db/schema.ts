@@ -57,6 +57,17 @@ export const sessions = pgTable("sessions", {
   ip: text("ip"),
 });
 
+/** Forgotten-password links: only a hash of the token is stored; each link works once and expires. */
+export const passwordResets = pgTable("password_resets", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  ip: text("ip"),
+}, (t) => [index("password_resets_user").on(t.userId, t.createdAt)]);
+
 // ---------------------------------------------------------------- JVs
 
 export const jvs = pgTable("jvs", {

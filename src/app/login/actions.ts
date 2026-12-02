@@ -28,7 +28,7 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
       return { error: generic };
     }
     if (u.lockedUntil && u.lockedUntil > new Date()) {
-      return { error: `This account is locked after repeated failed sign-ins. Try again after ${u.lockedUntil.toLocaleTimeString("en-GB", { timeZone: "Africa/Harare", hour: "2-digit", minute: "2-digit" })}, or ask the Super Admin to reset it.` };
+      return { error: `This account is locked after repeated failed sign-ins. Try again after ${u.lockedUntil.toLocaleTimeString("en-GB", { timeZone: "Africa/Harare", hour: "2-digit", minute: "2-digit" })}, or use "Forgotten your password?" to reset it.` };
     }
     if (!(await verifyPassword(u.passwordHash, password))) {
       const failed = u.failedLogins + 1;
@@ -117,4 +117,41 @@ export async function updateProfileAction(_: FormState, fd: FormData): Promise<F
     return fail(e);
   }
   return { ok: "Your profile is saved." };
+}
+
+const jvParam = (fd: FormData) => {
+  const jv = s(fd, "jv");
+  return /^[a-z][a-z0-9-]{1,30}$/.test(jv) ? jv : null;
+};
+
+export async function forgotPasswordAction(_: FormState, fd: FormData): Promise<FormState> {
+  const sameAnswer = { ok: "If that email belongs to an active account, a reset link is on its way. It expires in 30 minutes. Check the spam folder too." };
+  try {
+    const { requestPasswordReset } = await import("@/services/password-reset");
+    const { appUrl } = await import("@/lib/notify");
+    const mail = await requestPasswordReset(db, { email: s(fd, "email"), ip: await clientIp(), baseUrl: appUrl(), jv: jvParam(fd) });
+    if (mail) {
+      // Send after the reply so the response time is the same for registered and unknown addresses.
+      const { after } = await import("next/server");
+      const { sendMail } = await import("@/lib/mailer");
+      after(async () => { await sendMail(mail.to, mail.subject, mail.text); });
+    }
+  } catch (e) {
+    return fail(e);
+  }
+  return sameAnswer;
+}
+
+export async function resetPasswordAction(_: FormState, fd: FormData): Promise<FormState> {
+  const jv = jvParam(fd);
+  try {
+    const { completePasswordReset } = await import("@/services/password-reset");
+    const mail = await completePasswordReset(db, { token: s(fd, "token"), next: String(fd.get("next") ?? ""), confirm: String(fd.get("confirm") ?? ""), ip: await clientIp() });
+    const { after } = await import("next/server");
+    const { sendMail } = await import("@/lib/mailer");
+    after(async () => { await sendMail(mail.to, mail.subject, mail.text); });
+  } catch (e) {
+    return fail(e);
+  }
+  redirect(jv ? `/login?jv=${jv}&reset=1` : "/login?reset=1");
 }
