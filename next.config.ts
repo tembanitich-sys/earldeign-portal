@@ -4,7 +4,17 @@ const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["@node-rs/argon2", "@react-pdf/renderer"],
   // PDF fonts are read from disk at runtime, so make sure they ship with the serverless function.
-  outputFileTracingIncludes: { "/api/pdf/**": ["./node_modules/@fontsource/inter/files/inter-latin-*-normal.woff"] },
+  // pdfkit loads its built-in fonts (Helvetica etc.) through a "#standard-fonts" import map that the
+  // file tracer cannot follow, so those files and its data are listed here explicitly.
+  outputFileTracingIncludes: {
+    "/api/pdf/**": [
+      "./node_modules/@fontsource/inter/files/inter-latin-*-normal.woff",
+      "./node_modules/pdfkit/package.json",
+      "./node_modules/pdfkit/js/pdfkit.js",
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+  },
   experimental: { serverActions: { bodySizeLimit: "12mb" } },
   poweredByHeader: false,
   async headers() {
