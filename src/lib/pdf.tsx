@@ -141,6 +141,24 @@ export async function renderDoc(opts: { jv: JvRow; title: string; number: string
   return renderToBuffer(doc);
 }
 
+/** Exact width and height for the logo, so it is drawn flush left rather than centred in a wider box. */
+function logoBox(data: Buffer, height: number, marginBottom: number) {
+  let w = 0, h = 0;
+  if (data.length > 24 && data.readUInt32BE(0) === 0x89504e47) { w = data.readUInt32BE(16); h = data.readUInt32BE(20); } // PNG
+  else if (data[0] === 0xff && data[1] === 0xd8) { // JPEG: find the frame header
+    for (let i = 2; i + 9 < data.length;) {
+      if (data[i] !== 0xff) break;
+      const marker = data[i + 1], len = data.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) { h = data.readUInt16BE(i + 5); w = data.readUInt16BE(i + 7); break; }
+      i += 2 + len;
+    }
+  }
+  const ratio = w && h ? w / h : 3;
+  const maxW = 200;
+  const width = Math.min(height * ratio, maxW);
+  return { width, height: width / ratio, marginBottom };
+}
+
 function Letterhead(opts: { jv: JvRow; title: string; number: string; subtitle?: string; children: ReactNode; landscape?: boolean; dense: boolean; qr: string; logo: { data: Buffer; format: "png" | "jpg" } | null; tax: string }) {
   const s = styler(opts.dense);
   const dense = opts.dense;
@@ -150,8 +168,8 @@ function Letterhead(opts: { jv: JvRow; title: string; number: string; subtitle?:
       <Page size="A4" orientation={opts.landscape ? "landscape" : "portrait"} style={s("page")}>
         <View style={st.head}>
           <View style={{ maxWidth: "70%" }}>
-            {opts.logo ? <Image src={opts.logo} style={{ maxHeight: dense ? 34 : 44, maxWidth: dense ? 160 : 200, objectFit: "contain", marginBottom: dense ? 4 : 6 }} /> : null}
-            <Text style={s("company")}>{j.companyName}</Text>
+            {/* With a logo, the logo carries the name: it sits flush left over the address, no repeated name. */}
+            {opts.logo ? <Image src={opts.logo} style={logoBox(opts.logo.data, dense ? 40 : 48, dense ? 4 : 6)} /> : <Text style={s("company")}>{j.companyName}</Text>}
             {j.companyAddress ? <Text style={s("small")}>{j.companyAddress}</Text> : null}
             <Text style={s("small")}>{[j.companyPhone, j.companyEmail].filter(Boolean).join(" · ")}</Text>
             {opts.tax ? <Text style={s("small")}>{opts.tax}</Text> : null}
