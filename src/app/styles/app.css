@@ -29,7 +29,7 @@ a:hover { text-decoration-color: var(--ei-ink); }
 .shell { display: grid; grid-template-columns: 300px 1fr; min-height: 100vh; }
 .nav { align-self: start; background: var(--ei-ink); color: var(--ei-paper); padding: var(--ei-space-6) 0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .nav-logo { display: block; padding: 0 var(--ei-space-6) var(--ei-space-6); }
-.nav-logo img { display: block; width: 260px; height: auto; }
+.nav-logo img { display: block; width: 100%; max-width: 200px; height: auto; }
 .nav-jv { margin: 0 var(--ei-space-6) var(--ei-space-4); padding-top: var(--ei-space-4); border-top: 1px solid rgba(250, 248, 243, 0.12); }
 .nav-jv .label-caps { color: var(--ei-gold); }
 .nav-jv-name { font-weight: 600; font-size: 15px; color: var(--ei-paper); }

@@ -10,7 +10,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       <nav className="nav" aria-label="Main">
         <a className="nav-logo" href="/admin">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/earldeign-compact-lockup-dark.svg" alt="Earldeign Investments" width={260} height={56} />
+          <img src="/brand/earldeign-compact-lockup-dark.svg" alt="Earldeign Investments" width={508} height={102} />
         </a>
         <div className="nav-jv"><div className="label-caps">Platform administration</div><div className="nav-jv-name">Super Admin</div></div>
         <NavLink href="/admin" exact>Joint ventures</NavLink>
