@@ -7,7 +7,8 @@ import { fmtDate, fmtDateTime, todayIso } from "@/lib/dates";
 import { amountInWords } from "@/lib/money";
 import { ENTRY_LABEL, statement } from "@/lib/ledger";
 import { eventsOf, projectsOf, categoriesOf, userName } from "@/lib/lookups";
-import { Box, Facts, H3, m, P, renderDoc, Signatures, Table } from "@/lib/pdf";
+import { View } from "@react-pdf/renderer";
+import { Box, Facts, H3, m, P, pdfKit, renderDoc, Signatures, Table } from "@/lib/pdf";
 import { requisitionDetail, REQ_STATUS_LABEL } from "@/services/requisitions";
 import { getClient, getInvoice, getReceipt, RECEIPT_METHODS, invoiceSettlement } from "@/services/income";
 import { clientStatement } from "@/services/reports";
@@ -26,34 +27,40 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
     let buf: Buffer;
     let filename: string;
     if (type === "requisition") {
+      const K = pdfKit(true);
       const { r, lines, supplierLink } = await requisitionDetail(db, ctx, id);
       const events = await eventsOf(ctx, "requisition", id);
       const project = (await projectsOf(ctx, false)).find((p) => p.id === r.projectId)?.name;
       const category = (await categoriesOf(ctx, false)).find((c) => c.id === r.categoryId)?.name;
       filename = `${r.number}.pdf`;
       buf = await renderDoc({
-        jv: ctx.jv, title: "Requisition", number: r.number, subtitle: r.isHistorical ? "Historical entry" : REQ_STATUS_LABEL[r.status], verifyUrl: `${base}/requisitions/${id}`,
+        jv: ctx.jv, title: "Requisition", number: r.number, subtitle: r.isHistorical ? "Historical entry" : REQ_STATUS_LABEL[r.status], verifyUrl: `${base}/requisitions/${id}`, dense: true,
         children: (<>
-          <Facts items={[
+          <K.Facts items={[
             ["Requested by", `${await userName(r.requesterId)} (${ROLE_LABEL[r.requesterRole]})`], ["Date raised", fmtDate(r.createdAt)],
             ["Project", project], ["Category", category], ["Payee", r.payee], ["End supplier", r.endSupplier],
             ["Payment method", r.paymentMethod === "cash" ? "Cash" : r.paymentMethod === "bank_transfer" ? "Bank transfer" : "Not recorded"],
             ["Funding", r.payFrom === "jv_income" ? "JV income held" : ctx.jv.fundingPartner], ["Urgency", r.urgency === "urgent" ? "Urgent" : "Normal"], ["Required by", r.requiredBy ? fmtDate(r.requiredBy) : null],
             ["Payee bank details", r.payeeBankDetails], ["Supplier invoice", supplierLink ? `${supplierLink.si.supplier} ${supplierLink.si.supplierInvoiceNo}` : null],
-          ]} />
-          {r.justification || r.historicalDescription ? <><H3>{r.isHistorical ? "Description" : "Justification"}</H3><P>{r.isHistorical ? r.historicalDescription : r.justification}</P></> : null}
-          <H3>Line items ({r.currency})</H3>
-          <Table cols={[{ label: "Description", width: "52%" }, { label: "Qty", width: "10%", num: true }, { label: "Unit cost", width: "19%", num: true }, { label: "Total", width: "19%", num: true }]}
+          ]} columns={3} />
+          {r.justification || r.historicalDescription ? <><K.H3>{r.isHistorical ? "Description" : "Justification"}</K.H3><K.P>{r.isHistorical ? r.historicalDescription : r.justification}</K.P></> : null}
+          <K.H3>Line items ({r.currency})</K.H3>
+          <K.Table cols={[{ label: "Description", width: "60%" }, { label: "Qty", width: "8%", num: true }, { label: "Unit cost", width: "16%", num: true }, { label: "Total", width: "16%", num: true }]}
             rows={lines.map((l) => [l.description, l.quantity, m(l.unitCost), m(l.lineTotal)])} totals={[[`Total ${r.currency}`, null, null, m(r.total)]]} />
-          <H3>Approvals recorded in the portal</H3>
-          {events.length ? <Table cols={[{ label: "When", width: "24%" }, { label: "Who", width: "26%" }, { label: "Action", width: "50%" }]}
-            rows={events.map(({ e, who }) => [fmtDateTime(e.at), `${who}${e.actorRole ? `, ${ROLE_LABEL[e.actorRole as keyof typeof ROLE_LABEL] ?? e.actorRole}` : ""}`, `${e.action}${e.comment ? `: "${e.comment}"` : ""}`])} /> : <P small>None yet.</P>}
-          <H3>Disbursement</H3>
-          <Facts items={[["Method", r.disbursementMethod === "cash" ? "Cash" : r.disbursementMethod ? "Bank transfer" : null], ["Date", r.disbursedAt ? fmtDate(r.disbursedAt) : null], ["Reference", r.disbursementRef], ["Disbursed by", await userName(r.disbursedById)]]} />
-          <H3>Acquittal</H3>
-          <Facts items={[["Actual spent", r.acquittalActual !== null ? `${r.currency} ${m(r.acquittalActual)}` : null], ["Change returned", r.acquittalChange !== null ? `${r.currency} ${m(r.acquittalChange)}` : null]]} />
-          <Signatures labels={["Requested by", "Reviewed by (CTO)", "Approved by (Finance Officer)"]} />
-          <Signatures labels={["Disbursed by (Finance Clerk)", "Received by (payee)", "Acquittal checked by"]} />
+          <K.H3>Approvals recorded in the portal</K.H3>
+          {events.length ? <K.Table cols={[{ label: "When", width: "24%" }, { label: "Who", width: "26%" }, { label: "Action", width: "50%" }]}
+            rows={events.map(({ e, who }) => [fmtDateTime(e.at), `${who}${e.actorRole ? `, ${ROLE_LABEL[e.actorRole as keyof typeof ROLE_LABEL] ?? e.actorRole}` : ""}`, `${e.action}${e.comment ? `: "${e.comment}"` : ""}`])} /> : <K.P small>None yet.</K.P>}
+          {/* Disbursement, acquittal and signatures stay together on one page. */}
+          <View wrap={false}>
+          <K.Columns>{[
+            <View key="d"><K.H3>Disbursement</K.H3>
+              <K.Facts columns={2} items={[["Method", r.disbursementMethod === "cash" ? "Cash" : r.disbursementMethod ? "Bank transfer" : null], ["Date", r.disbursedAt ? fmtDate(r.disbursedAt) : null], ["Reference", r.disbursementRef], ["Disbursed by", await userName(r.disbursedById)]]} /></View>,
+            <View key="a"><K.H3>Acquittal</K.H3>
+              <K.Facts columns={2} items={[["Actual spent", r.acquittalActual !== null ? `${r.currency} ${m(r.acquittalActual)}` : null], ["Change returned", r.acquittalChange !== null ? `${r.currency} ${m(r.acquittalChange)}` : null]]} /></View>,
+          ]}</K.Columns>
+          <K.Signatures labels={["Requested by", "Reviewed by (CTO)", "Approved by (Finance Officer)"]} />
+          <K.Signatures labels={["Disbursed by (Finance Clerk)", "Received by (payee)", "Acquittal checked by"]} />
+          </View>
         </>),
       });
     } else if (type === "invoice") {

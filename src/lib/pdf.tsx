@@ -51,41 +51,82 @@ const st = StyleSheet.create({
   box: { borderWidth: 1, borderColor: BORDER, padding: 8, marginTop: 6 },
 });
 
+/**
+ * Dense layout: used for the requisition so a normal one (up to about 10 lines and 10 approval
+ * steps) prints on one A4 page. Body text stays at 8.5pt; longer ones still run onto page 2.
+ */
+const dn = StyleSheet.create({
+  page: { fontSize: 8.5, paddingTop: 26, paddingBottom: 38, paddingHorizontal: 34, lineHeight: 1.3 },
+  company: { fontSize: 11 },
+  small: { fontSize: 7.5 },
+  rule: { marginVertical: 6 },
+  title: { fontSize: 14, marginBottom: 2 },
+  h3: { fontSize: 9, marginTop: 8, marginBottom: 3 },
+  fact: { width: "33.33%", marginBottom: 3 },
+  factK: { fontSize: 7 },
+  tr: { paddingVertical: 2.5 },
+  th: { fontSize: 7 },
+  total: { paddingVertical: 3 },
+  sigRow: { marginTop: 2 },
+  sig: { marginTop: 20, paddingTop: 2 },
+  footer: { bottom: 16, left: 34, right: 34, fontSize: 7 },
+  qr: { width: 50, height: 50 },
+  box: { padding: 5, marginTop: 4 },
+});
+type Key = keyof typeof dn;
+function styler(dense: boolean) {
+  return <K extends keyof typeof st>(k: K) => (dense && k in dn ? [st[k], dn[k as Key]] : st[k]) as typeof st[K];
+}
+
+/** Two blocks side by side (e.g. disbursement and acquittal). */
+function ColumnsBlock({ children }: { children: ReactNode[] }) {
+  return <View style={{ flexDirection: "row" }}>{children.map((c, i) => <View key={i} style={{ flex: 1, paddingRight: i < children.length - 1 ? 12 : 0 }}>{c}</View>)}</View>;
+}
+
 export type Col = { label: string; width: string; num?: boolean };
 
-export function Table({ cols, rows, totals }: { cols: Col[]; rows: (string | ReactNode)[][]; totals?: (string | null)[][] }) {
+/** PDF building blocks; pdfKit(true) gives the dense one-page variant. */
+export function pdfKit(dense: boolean) {
+  const s = styler(dense);
+
+function Table({ cols, rows, totals }: { cols: Col[]; rows: (string | ReactNode)[][]; totals?: (string | null)[][] }) {
   return (
     <View style={st.table}>
-      <View style={st.tr} fixed>{cols.map((c, i) => <Text key={i} style={[st.th, { width: c.width }, c.num ? st.num : {}]}>{c.label}</Text>)}</View>
+      <View style={s("tr")} fixed>{cols.map((c, i) => <Text key={i} style={[s("th"), { width: c.width }, c.num ? st.num : {}].flat()}>{c.label}</Text>)}</View>
       {rows.map((r, i) => (
-        <View key={i} style={st.tr} wrap={false}>{r.map((cell, j) => <Text key={j} style={[{ width: cols[j].width, paddingRight: 4 }, cols[j].num ? st.num : {}]}>{cell as string}</Text>)}</View>
+        <View key={i} style={s("tr")} wrap={false}>{r.map((cell, j) => <Text key={j} style={[{ width: cols[j].width, paddingRight: 4 }, cols[j].num ? st.num : {}]}>{cell as string}</Text>)}</View>
       ))}
       {totals?.map((t, i) => (
-        <View key={`t${i}`} style={st.total}>{t.map((cell, j) => <Text key={j} style={[{ width: cols[j].width }, cols[j].num ? st.num : {}]}>{cell ?? ""}</Text>)}</View>
+        <View key={`t${i}`} style={s("total")}>{t.map((cell, j) => <Text key={j} style={[{ width: cols[j].width }, cols[j].num ? st.num : {}]}>{cell ?? ""}</Text>)}</View>
       ))}
     </View>
   );
 }
 
-export function Facts({ items }: { items: [string, string | null | undefined][] }) {
-  return <View style={st.facts}>{items.map(([k, v]) => <View key={k} style={st.fact}><Text style={st.factK}>{k}</Text><Text>{v || "–"}</Text></View>)}</View>;
+function Facts({ items, columns }: { items: [string, string | null | undefined][]; columns?: number }) {
+  const width = columns ? { width: `${100 / columns}%` } : {};
+  return <View style={st.facts}>{items.map(([k, v]) => <View key={k} style={[s("fact"), width].flat()}><Text style={s("factK")}>{k}</Text><Text>{v || "–"}</Text></View>)}</View>;
 }
 
-export function Signatures({ labels }: { labels: string[] }) {
+function Signatures({ labels }: { labels: string[] }) {
   return (
-    <View style={st.sigRow} wrap={false}>
-      {labels.map((l) => <View key={l} style={st.sig}><Text style={st.small}>{l}</Text><Text style={[st.small, { marginTop: 10 }]}>Name / date</Text></View>)}
+    <View style={s("sigRow")} wrap={false}>
+      {labels.map((l) => <View key={l} style={s("sig")}><Text style={s("small")}>{l}</Text><Text style={[s("small"), { marginTop: 6 }].flat()}>Name / date</Text></View>)}
     </View>
   );
 }
 
-export const H3 = ({ children }: { children: ReactNode }) => <Text style={st.h3}>{children}</Text>;
-export const P = ({ children, small }: { children: ReactNode; small?: boolean }) => <Text style={small ? st.small : undefined}>{children}</Text>;
-export const Box = ({ children }: { children: ReactNode }) => <View style={st.box}>{children}</View>;
+const H3 = ({ children }: { children: ReactNode }) => (<Text style={s("h3")}>{children}</Text>);
+const P = ({ children, small }: { children: ReactNode; small?: boolean }) => (<Text style={small ? s("small") : undefined}>{children}</Text>);
+const Box = ({ children }: { children: ReactNode }) => (<View style={s("box")}>{children}</View>);
+  return { Table, Facts, Signatures, H3, P, Box, Columns: ColumnsBlock };
+}
+const kit = pdfKit(false);
+export const { Table, Facts, Signatures, H3, P, Box, Columns } = kit;
 export const m = (minor: number | null | undefined) => (minor === null || minor === undefined ? "–" : formatMinor(minor));
 
 /** Letterhead of the JV's front-facing company, document title, QR code linking to the record. */
-export async function renderDoc(opts: { jv: JvRow; title: string; number: string; subtitle?: string; verifyUrl: string; children: ReactNode; landscape?: boolean }) {
+export async function renderDoc(opts: { jv: JvRow; title: string; number: string; subtitle?: string; verifyUrl: string; children: ReactNode; landscape?: boolean; dense?: boolean }) {
   fonts();
   const qr = await QRCode.toDataURL(opts.verifyUrl, { margin: 0, width: 160 });
   const j = opts.jv;
@@ -96,34 +137,41 @@ export async function renderDoc(opts: { jv: JvRow; title: string; number: string
     if (data) logo = { data, format: j.logoMime === "image/png" ? "png" : "jpg" };
   }
   const tax = [j.vatNo && `VAT ${j.vatNo}`, j.bpNo && `BP ${j.bpNo}`, j.tin && `TIN ${j.tin}`].filter(Boolean).join(" · ");
-  const doc = (
+  const doc = <Letterhead {...opts} dense={Boolean(opts.dense)} qr={qr} logo={logo} tax={tax} />;
+  return renderToBuffer(doc);
+}
+
+function Letterhead(opts: { jv: JvRow; title: string; number: string; subtitle?: string; children: ReactNode; landscape?: boolean; dense: boolean; qr: string; logo: { data: Buffer; format: "png" | "jpg" } | null; tax: string }) {
+  const s = styler(opts.dense);
+  const dense = opts.dense;
+  const j = opts.jv;
+  return (
     <Document title={`${opts.title} ${opts.number}`} author={j.companyName} creator="Earldeign Portal">
-      <Page size="A4" orientation={opts.landscape ? "landscape" : "portrait"} style={st.page}>
+      <Page size="A4" orientation={opts.landscape ? "landscape" : "portrait"} style={s("page")}>
         <View style={st.head}>
           <View style={{ maxWidth: "70%" }}>
-            {logo ? <Image src={logo} style={{ maxHeight: 44, maxWidth: 200, objectFit: "contain", marginBottom: 6 }} /> : null}
-            <Text style={st.company}>{j.companyName}</Text>
-            {j.companyAddress ? <Text style={st.small}>{j.companyAddress}</Text> : null}
-            <Text style={st.small}>{[j.companyPhone, j.companyEmail].filter(Boolean).join(" · ")}</Text>
-            {tax ? <Text style={st.small}>{tax}</Text> : null}
+            {opts.logo ? <Image src={opts.logo} style={{ maxHeight: dense ? 34 : 44, maxWidth: dense ? 160 : 200, objectFit: "contain", marginBottom: dense ? 4 : 6 }} /> : null}
+            <Text style={s("company")}>{j.companyName}</Text>
+            {j.companyAddress ? <Text style={s("small")}>{j.companyAddress}</Text> : null}
+            <Text style={s("small")}>{[j.companyPhone, j.companyEmail].filter(Boolean).join(" · ")}</Text>
+            {opts.tax ? <Text style={s("small")}>{opts.tax}</Text> : null}
           </View>
           <View style={{ alignItems: "flex-end" }}>
-            <Image style={st.qr} src={qr} />
-            <Text style={[st.small, { marginTop: 2 }]}>Scan to verify in the portal</Text>
+            <Image style={s("qr")} src={opts.qr} />
+            <Text style={[s("small"), { marginTop: 2 }].flat()}>Scan to verify in the portal</Text>
           </View>
         </View>
-        <View style={st.rule} />
-        <Text style={st.title}>{opts.title}</Text>
-        <Text style={{ fontWeight: 600, marginBottom: 12, lineHeight: 1.3 }}>{opts.number}{opts.subtitle ? `  ·  ${opts.subtitle}` : ""}</Text>
+        <View style={s("rule")} />
+        <Text style={s("title")}>{opts.title}</Text>
+        <Text style={{ fontWeight: 600, marginBottom: dense ? 4 : 12, lineHeight: 1.3 }}>{opts.number}{opts.subtitle ? `  ·  ${opts.subtitle}` : ""}</Text>
         {opts.children}
-        <View style={st.footer} fixed>
+        <View style={s("footer")} fixed>
           <Text>{j.name} · Generated {fmtDateTime(new Date())} by Earldeign Portal. The portal record is the source of truth.</Text>
           <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
         </View>
       </Page>
     </Document>
   );
-  return renderToBuffer(doc);
 }
 
 export { fmtDate };

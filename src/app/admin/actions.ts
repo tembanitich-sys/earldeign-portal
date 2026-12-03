@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { users, type Role } from "@/db/schema";
+import { jvs, users, type Role } from "@/db/schema";
+import { audit } from "@/lib/audit";
 import { eq } from "drizzle-orm";
 import { sendSms } from "@/lib/sms";
 import { clientIp, requireSuperAdmin } from "@/lib/session";
@@ -75,8 +76,22 @@ export async function createUserAction(_: FormState, fd: FormData): Promise<Form
     const a = await actor();
     const superAdmin = s(fd, "superAdmin") === "1";
     const r = await A.createUser(db, a, { email: s(fd, "email"), name: s(fd, "name"), title: s(fd, "title"), phone: s(fd, "phone"), superAdmin });
-    if (!superAdmin) for (const jvId of all(fd, "jvIds")) if (s(fd, `role_${jvId}`)) await A.setRole(db, a, r.user.id, jvId, s(fd, `role_${jvId}`) as Role);
-    return { ok: `Account created for ${r.user.email}. Temporary password: ${r.temporaryPassword}\nGive it to the person directly (not by email). They must change it, and set up two-factor if their role requires it, at first sign-in. It is not shown again.` };
+    const roles: { jvName: string; jvCode: string; role: Role }[] = [];
+    if (!superAdmin) for (const jvId of all(fd, "jvIds")) if (s(fd, `role_${jvId}`)) {
+      const role = s(fd, `role_${jvId}`) as Role;
+      await A.setRole(db, a, r.user.id, jvId, role);
+      const [jv] = await db.select({ name: jvs.name, code: jvs.code }).from(jvs).where(eq(jvs.id, jvId));
+      roles.push({ jvName: jv.name, jvCode: jv.code, role });
+    }
+    // The welcome email carries the temporary password, the roles and the sign-in link.
+    const { welcomeMail } = await import("@/lib/welcome");
+    const { sendMail } = await import("@/lib/mailer");
+    const mail = welcomeMail({ name: r.user.name, email: r.user.email, temporaryPassword: r.temporaryPassword, superAdmin, roles });
+    const sent = await sendMail(mail.to, mail.subject, mail.text);
+    await audit(db, { actorId: a.userId, action: sent ? "user.welcome_email_sent" : "user.welcome_email_failed", entityType: "user", entityId: r.user.id, ip: a.ip });
+    revalidatePath("/admin/users");
+    if (sent) return { ok: `Account created for ${r.user.email}. A welcome email with the temporary password, their role and the sign-in link has been sent. They must change the password at first sign-in.` };
+    return { ok: `Account created for ${r.user.email}, BUT THE WELCOME EMAIL COULD NOT BE SENT. Give them this temporary password directly: ${r.temporaryPassword}\nIt is not shown again. Check the mail settings with Send test email on their page.` };
   } catch (e) { return fail(e); }
 }
 

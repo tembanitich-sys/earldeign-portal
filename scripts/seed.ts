@@ -9,6 +9,8 @@ import { jvs, memberships, users } from "../src/db/schema";
 import { createJv } from "../src/services/admin";
 import { hashPassword, temporaryPassword } from "../src/lib/passwords";
 import { audit } from "../src/lib/audit";
+import fs from "node:fs";
+import path from "node:path";
 
 // The Super Admin first signed in with this address; it moved to the official Earldeign mailbox.
 const LEGACY_SUPER_ADMIN_EMAIL = "tembanitich@outlook.com";
@@ -43,6 +45,23 @@ async function moveSuperAdminEmail(to: string) {
   console.log(`moved Super Admin ${old.email} -> ${target} (password and two-factor kept)`);
 }
 
+/** Same storage as src/lib/storage.ts (which is server-only). Never fails the build: logs and skips. */
+async function putFile(key: string, data: Buffer, mime: string): Promise<string | null> {
+  try {
+    if (process.env.STORAGE_DRIVER === "blob") {
+      const { put } = await import("@vercel/blob");
+      return (await put(key, data, { access: "private", contentType: mime, addRandomSuffix: true })).pathname;
+    }
+    const full = path.resolve(process.env.STORAGE_DIR ?? "./storage", key);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, data);
+    return key;
+  } catch (e) {
+    console.warn(`skipped logo upload: ${(e as Error).message}`);
+    return null;
+  }
+}
+
 async function main() {
   const saEmail = process.env.SEED_SUPER_ADMIN_EMAIL ?? "tich@earldeign.com";
   await moveSuperAdminEmail(saEmail);
@@ -59,6 +78,17 @@ async function main() {
     }, { projects: ["InstaTickets", "TrackStar / BusRep", "NMTAS", "NITS", "RoadPort", "General"] });
     console.log("created JV bullion (Bullion Technologies JV). Set the VAT rate, VAT/BP/TIN and tax clearance in the Super Admin console.");
   } else console.log("exists  JV bullion");
+  // Bullion Technologies logo (assets/brand). Only set when the JV has none, so a logo the
+  // Super Admin uploads later is never overwritten.
+  if (!jv.logoKey) {
+    const data = fs.readFileSync(path.join(__dirname, "../assets/brand/bullion-technologies.png"));
+    const key = await putFile(`${jv.id}/logo-bullion-technologies.png`, data, "image/png");
+    if (key) {
+    await db.update(jvs).set({ logoKey: key, logoMime: "image/png" }).where(eq(jvs.id, jv.id));
+    await audit(db, { actorId: sa.id, jvId: jv.id, action: "jv.logo_set", entityType: "jv", entityId: jv.id, after: { filename: "bullion-technologies.png", size: data.length, by: "seed" }, ip: null });
+    console.log("set     Bullion Technologies logo");
+    }
+  } else console.log("exists  JV logo");
   await db.insert(memberships).values({ userId: cto.id, jvId: jv.id, role: "cto" }).onConflictDoNothing();
   console.log("CTO role on Bullion JV: ok");
   process.exit(0);

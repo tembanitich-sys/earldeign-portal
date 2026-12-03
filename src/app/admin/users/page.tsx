@@ -31,7 +31,7 @@ export default async function Users() {
             </div>
           ))}</div> : null}
           <div className="checks"><label><input type="checkbox" name="superAdmin" value="1" />Super Admin (platform administration only; cannot hold a JV role)</label></div>
-          <div className="form-actions"><Submit>Create account</Submit><span className="small muted">A temporary password is shown once. One person, one role per JV.</span></div>
+          <div className="form-actions"><Submit>Create account</Submit><span className="small muted">They get a welcome email with a temporary password, their role and the sign-in link. One person, one role per JV.</span></div>
         </ActionForm>
       </Panel>
       <Panel flush>
