@@ -39,7 +39,7 @@ export default async function Users() {
           <tbody>{rows.map(({ user, roles }) => (
             <tr key={user.id}><td><Link href={`/admin/users/${user.id}`}>{user.name}</Link></td><td>{user.email}</td><td>{user.phone ?? <span className="muted">{"\u2013"}</span>}</td>
               <td className="wrap small">{user.isSuperAdmin ? "Super Admin" : roles.length ? roles.map((r) => `${ROLE_LABEL[r.m.role]} (${r.jv})`).join("; ") : <span className="muted">No roles yet</span>}</td>
-              <td>{user.totpEnabled ? "On" : "Off"}</td><td><Status status={user.active ? "approved" : "cancelled"} label={user.active ? "Active" : "Deactivated"} /></td></tr>
+              <td>{user.totpEnabled ? (user.twoFactorMethod === "email" ? "Email code" : "App") : "Off"}</td><td><Status status={user.active ? "approved" : "cancelled"} label={user.active ? "Active" : "Deactivated"} /></td></tr>
           ))}</tbody></table>
       </Panel>
     </>

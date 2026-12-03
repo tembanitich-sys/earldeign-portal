@@ -33,6 +33,9 @@ def login(p, email, pw, newpw=None):
         secrets[email] = sec
         page.fill("#code", totp(sec)); page.click("button[type=submit]")
         settle(page)
+    if "/account/backup-codes" in page.url:
+        page.click("text=Skip for now")
+        settle(page)
     if "/login/verify" in page.url:
         page.fill("#code", totp(secrets[email])); page.click("button[type=submit]")
         settle(page)
@@ -56,7 +59,7 @@ with sync_playwright() as p:
     pp = b
 
     step("Super Admin first sign-in, password change, 2FA enrolment")
-    sa, sp = login(pp, "tich@earldeign.com", "ChangeMe!2026", "Super#Admin2026")
+    sa, sp = login(pp, "tich@earldeign.com", "ChangeMe!2026", "Kx7#Harare26")
     assert sp.url.endswith("/admin"), sp.url
     sp.screenshot(path=f"{SHOTS}/01-admin-jvs.png", full_page=True)
     sp.click("text=Bullion Technologies JV")

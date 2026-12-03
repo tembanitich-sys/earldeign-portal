@@ -38,7 +38,12 @@ export const users = pgTable("users", {
   smsEnabled: boolean("sms_enabled").notNull().default(true),
   passwordHash: text("password_hash").notNull(),
   totpSecret: text("totp_secret"),
+  /** Authenticator key waiting for its first code (new set-up, or a switch from email codes). */
+  pendingTotpSecret: text("pending_totp_secret"),
+  /** Two-factor is on. The column keeps its old name; the method says which kind. */
   totpEnabled: boolean("totp_enabled").notNull().default(false),
+  /** "totp" (authenticator app) or "email" (one-time code by email). Email users cannot reset their own password. */
+  twoFactorMethod: text("two_factor_method").notNull().default("totp"),
   mustChangePassword: boolean("must_change_password").notNull().default(true),
   isSuperAdmin: boolean("is_super_admin").notNull().default(false),
   active: boolean("active").notNull().default(true),
@@ -67,6 +72,29 @@ export const passwordResets = pgTable("password_resets", {
   usedAt: timestamp("used_at", { withTimezone: true }),
   ip: text("ip"),
 }, (t) => [index("password_resets_user").on(t.userId, t.createdAt)]);
+
+/** One-time sign-in codes sent by email. Only an HMAC of the code is stored; each works once, for 10 minutes, 5 tries. */
+export const loginCodes = pgTable("login_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  purpose: text("purpose").notNull(), // "signin" | "setup"
+  sessionId: text("session_id"), // the sign-in session it was sent for
+  codeHash: text("code_hash").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  ip: text("ip"),
+}, (t) => [index("login_codes_user").on(t.userId, t.createdAt)]);
+
+/** Single-use backup codes for a lost phone or an email outage. Only hashes are stored. */
+export const backupCodes = pgTable("backup_codes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: text("code_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+}, (t) => [index("backup_codes_user").on(t.userId)]);
 
 // ---------------------------------------------------------------- JVs
 

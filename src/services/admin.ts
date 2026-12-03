@@ -1,6 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { DB, Executor } from "@/db";
-import { budgets, categories, jvBankAccounts, jvs, memberships, projects, sessions, users, type Role } from "@/db/schema";
+import { backupCodes, budgets, categories, jvBankAccounts, jvs, memberships, projects, sessions, users, type Role } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { assert, DomainError } from "@/lib/errors";
 import { CURRENCIES, parseAmount } from "@/lib/money";
@@ -174,8 +174,9 @@ export async function resetUserPassword(db: DB, a: AdminCtx, userId: string, opt
   const passwordHash = await hashPassword(password);
   await db.transaction(async (tx) => {
     const set: Partial<typeof users.$inferInsert> = { passwordHash, mustChangePassword: true, failedLogins: 0, lockedUntil: null };
-    if (opts.resetTwoFactor) { set.totpEnabled = false; set.totpSecret = null; }
+    if (opts.resetTwoFactor) { set.totpEnabled = false; set.totpSecret = null; set.pendingTotpSecret = null; set.twoFactorMethod = "totp"; }
     await tx.update(users).set(set).where(eq(users.id, userId));
+    if (opts.resetTwoFactor) await tx.delete(backupCodes).where(eq(backupCodes.userId, userId));
     await tx.delete(sessions).where(eq(sessions.userId, userId));
     await audit(tx, { actorId: a.userId, action: opts.resetTwoFactor ? "user.reset_password_2fa" : "user.reset_password", entityType: "user", entityId: userId, ip: a.ip });
   });

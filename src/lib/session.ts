@@ -20,13 +20,15 @@ export async function clientIp(): Promise<string | null> {
   return h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip") ?? null;
 }
 
-export async function createSession(userId: string, twoFactorPassed: boolean) {
+/** Starts a session and returns its id (the hash stored in the database). */
+export async function createSession(userId: string, twoFactorPassed: boolean): Promise<string> {
   const token = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + ABSOLUTE_HOURS * 3600_000);
   await db.insert(sessions).values({ id: sha(token), userId, twoFactorPassed, expiresAt, ip: await clientIp() });
   (await cookies()).set(COOKIE, token, {
     httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", expires: expiresAt,
   });
+  return sha(token);
 }
 
 export async function destroySession() {

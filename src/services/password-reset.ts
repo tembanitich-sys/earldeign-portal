@@ -6,6 +6,8 @@
  *  - The link holds a random token; only its sha256 hash is stored. It works once and expires in 30 minutes.
  *  - Asking again cancels earlier links. At most 3 links per account and 10 requests per IP address per hour.
  *  - A reset does NOT bypass two-factor: users who have it still need their authenticator at sign-in.
+ *  - People who sign in with email codes get no reset link (DECISIONS.md 22): their mailbox would then be the only
+ *    factor. They get an email saying the Super Admin resets their password instead.
  *  - After a reset: lockout cleared, every session signed out, a "password changed" email sent, all audited.
  */
 import crypto from "node:crypto";
@@ -38,6 +40,29 @@ export async function requestPasswordReset(db: Executor, input: { email: string;
   const [u] = await db.select().from(users).where(sql`lower(${users.email}) = ${email}`);
   await audit(db, { actorId: u?.id ?? null, action: "password_reset.requested", entityType: "user", entityId: u?.id ?? email, ip: input.ip });
   if (!u || !u.active) return null;
+
+  if (u.totpEnabled && u.twoFactorMethod === "email") {
+    const [{ n: told }] = await db.select({ n: sql<number>`count(*)::int` }).from(auditLog)
+      .where(and(eq(auditLog.action, "password_reset.blocked_email_codes"), eq(auditLog.entityId, u.id), gt(auditLog.at, hourAgo())));
+    await audit(db, { actorId: u.id, action: "password_reset.blocked_email_codes", entityType: "user", entityId: u.id, ip: input.ip });
+    if (told >= MAX_PER_USER_HOUR) return null;
+    return {
+      to: u.email,
+      subject: "Resetting your Earldeign portal password",
+      text: [
+        `Hello ${u.name},`,
+        "",
+        "Someone asked to reset the password for your Earldeign portal account.",
+        "",
+        "Your account signs in with codes sent to this email address, so for your protection the password cannot be reset by email link.",
+        "Ask the Super Admin to reset it: you will get a temporary password and choose your own at your next sign-in.",
+        "",
+        "If you did not ask for this, ignore this email: your password stays the same.",
+        "",
+        "Earldeign Investments (Pvt) Ltd",
+      ].join("\n"),
+    };
+  }
 
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(passwordResets)
     .where(and(eq(passwordResets.userId, u.id), gt(passwordResets.createdAt, hourAgo())));
@@ -90,6 +115,7 @@ export async function completePasswordReset(db: Executor, input: { token: string
     if (!r) throw new DomainError(expired);
     const [u] = await tx.select().from(users).where(eq(users.id, r.userId));
     if (!u || !u.active) throw new DomainError(expired);
+    if (u.totpEnabled && u.twoFactorMethod === "email") throw new DomainError("Your account signs in with email codes, so its password is reset by the Super Admin. Ask them for a temporary password.");
 
     await tx.update(users).set({ passwordHash: hashed, mustChangePassword: false, failedLogins: 0, lockedUntil: null }).where(eq(users.id, u.id));
     await tx.update(passwordResets).set({ usedAt: new Date() }).where(and(eq(passwordResets.userId, u.id), isNull(passwordResets.usedAt)));

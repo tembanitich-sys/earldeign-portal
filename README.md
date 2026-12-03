@@ -13,7 +13,7 @@ The build brief is `SPEC.md`; build decisions and deviations are in `DECISIONS.m
 - **Supplier invoices per project** (developer invoices) with payments linked, and a project cost view.
 - **Dual authorisation:** posted records change only when the CTO and Finance Officer agree (one proposes, the other authorises). Underneath, the ledger reverses and re-posts; nothing is ever edited or deleted.
 - **Historical import** of the manual cash recon (also dual-authorised), opening balance report with the recon sign-off block.
-- **Controls:** period close, append-only audit log, 2FA mandatory for Super Admin and finance roles, account lockout, private file storage.
+- **Controls:** period close, append-only audit log, 2FA mandatory for Super Admin and finance roles (authenticator app or code by email, plus backup codes), account lockout, private file storage.
 - **Documents:** PDF requisition (with signature blocks), tax invoice, receipt, loan statement, client statement, opening balance report; CSV exports.
 
 ## Run locally

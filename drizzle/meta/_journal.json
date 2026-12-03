@@ -43,6 +43,13 @@
       "when": 1796198125438,
       "tag": "0005_password_resets",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796281438704,
+      "tag": "0006_email_codes",
+      "breakpoints": true
     }
   ]
 }
