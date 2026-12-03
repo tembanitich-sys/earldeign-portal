@@ -75,7 +75,7 @@ export async function createUserAction(_: FormState, fd: FormData): Promise<Form
   try {
     const a = await actor();
     const superAdmin = s(fd, "superAdmin") === "1";
-    const r = await A.createUser(db, a, { email: s(fd, "email"), name: s(fd, "name"), title: s(fd, "title"), phone: s(fd, "phone"), superAdmin });
+    const r = await A.createUser(db, a, { email: s(fd, "email"), name: s(fd, "name"), phone: s(fd, "phone"), superAdmin });
     const roles: { jvName: string; jvCode: string; role: Role }[] = [];
     if (!superAdmin) for (const jvId of all(fd, "jvIds")) if (s(fd, `role_${jvId}`)) {
       const role = s(fd, `role_${jvId}`) as Role;
@@ -104,7 +104,7 @@ export async function userAdminAction(_: FormState, fd: FormData): Promise<FormS
     else if (op === "revoke") await A.revokeRole(db, a, s(fd, "membershipId"));
     else if (op === "update") {
       for (const jvId of all(fd, "jvIds")) await A.setRole(db, a, id, jvId, (s(fd, `role_${jvId}`) || null) as Role | null);
-      const r = await A.updateUser(db, a, id, { email: s(fd, "email"), name: s(fd, "name"), title: s(fd, "title"), phone: s(fd, "phone"), smsEnabled: s(fd, "smsEnabled") === "1" });
+      const r = await A.updateUser(db, a, id, { email: s(fd, "email"), name: s(fd, "name"), phone: s(fd, "phone"), smsEnabled: s(fd, "smsEnabled") === "1" });
       revalidatePath(`/admin/users/${id}`);
       return { ok: r.oldEmail !== r.newEmail ? `Saved. Sign-in email changed to ${r.newEmail}; a notice was sent to ${r.oldEmail}.` : "Saved." };
     }

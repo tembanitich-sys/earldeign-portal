@@ -207,7 +207,7 @@ export async function updateUser(db: DB, a: AdminCtx, userId: string, input: { n
       const [dupe] = await tx.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${email} and ${users.id} <> ${userId}`);
       assert(!dupe, "Another account already uses that email address.");
     }
-    const after = { name: input.name.trim(), title: input.title?.trim() || null, phone, smsEnabled: input.smsEnabled ?? true, email };
+    const after = { name: input.name.trim(), title: input.title === undefined ? before.title : input.title.trim() || null, phone, smsEnabled: input.smsEnabled ?? true, email };
     await tx.update(users).set(after).where(eq(users.id, userId));
     await audit(tx, {
       actorId: a.userId, action: email !== before.email ? "user.update_email" : "user.update", entityType: "user", entityId: userId,
@@ -231,7 +231,7 @@ export async function updateOwnProfile(db: DB, userId: string, input: { name: st
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(users).where(eq(users.id, userId));
     assert(before, "User not found.");
-    const after = { name: input.name.trim(), title: input.title?.trim() || null, phone, smsEnabled: input.smsEnabled ?? true };
+    const after = { name: input.name.trim(), title: input.title === undefined ? before.title : input.title.trim() || null, phone, smsEnabled: input.smsEnabled ?? true };
     await tx.update(users).set(after).where(eq(users.id, userId));
     await audit(tx, { actorId: userId, action: "user.update_own_profile", entityType: "user", entityId: userId,
       before: { name: before.name, title: before.title, phone: before.phone, smsEnabled: before.smsEnabled }, after, ip });

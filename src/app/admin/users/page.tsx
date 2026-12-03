@@ -21,7 +21,6 @@ export default async function Users() {
           <div className="form-row">
             <div className="field"><label htmlFor="name">Full name</label><input id="name" name="name" /></div>
             <div className="field"><label htmlFor="email">Email</label><input id="email" type="email" name="email" /></div>
-            <div className="field"><label htmlFor="title">Title</label><input id="title" name="title" placeholder="e.g. Finance Officer, Earldeign Director" /></div>
             <div className="field"><label htmlFor="phone">Mobile number (for SMS alerts)</label><input id="phone" name="phone" inputMode="tel" placeholder="0771 234 567" /></div>
           </div>
           {allJvs.length ? <div className="form-row">{allJvs.map((j) => (

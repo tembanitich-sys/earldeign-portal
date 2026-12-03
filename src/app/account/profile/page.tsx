@@ -16,7 +16,6 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
       <ActionForm action={updateProfileAction}>
         <div className="field"><span className="label">Email (sign-in)</span><div>{u.email}</div><span className="hint">To change your sign-in email, ask the Super Admin. This protects where approvals are sent.</span></div>
         <div className="field"><label htmlFor="name">Name</label><input id="name" name="name" defaultValue={u.name} autoComplete="name" /></div>
-        <div className="field"><label htmlFor="title">Title</label><input id="title" name="title" defaultValue={u.title ?? ""} autoComplete="organization-title" /></div>
         <div className="field"><label htmlFor="phone">Mobile number</label><input id="phone" name="phone" inputMode="tel" defaultValue={u.phone ?? ""} placeholder="0771 234 567" autoComplete="tel" /></div>
         {smsOn ? <div className="checks"><label><input type="checkbox" name="smsEnabled" value="1" defaultChecked={u.smsEnabled} />Send me SMS alerts for items needing my action</label></div> : <input type="hidden" name="smsEnabled" value={u.smsEnabled ? "1" : "0"} />}
         <div className="form-actions"><Submit>Save</Submit><a className="btn btn-tertiary" href={back}>Back to the portal</a></div>
