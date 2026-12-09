@@ -233,11 +233,12 @@ export async function newBackupCodesAction(_: { codes?: string[]; error?: string
   return { codes: await newBackupCodes(db, s0.user.id, await clientIp()) };
 }
 
-export async function logoutAction() {
+export async function logoutAction(fd?: FormData) {
   const s0 = await getSession();
   if (s0) await audit(db, { actorId: s0.user.id, action: "logout", entityType: "user", entityId: s0.user.id });
   await destroySession();
-  redirect("/login");
+  const jv = fd ? String(fd.get("jv") ?? "") : "";
+  redirect(/^[a-z][a-z0-9-]{1,30}$/.test(jv) ? `/login?jv=${jv}` : "/login");
 }
 
 export async function updateProfileAction(_: FormState, fd: FormData): Promise<FormState> {
