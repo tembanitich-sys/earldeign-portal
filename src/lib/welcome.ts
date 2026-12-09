@@ -1,4 +1,3 @@
-import "server-only";
 import type { Role } from "@/db/schema";
 import { ROLE_LABEL } from "./access";
 import { appUrl } from "./notify";

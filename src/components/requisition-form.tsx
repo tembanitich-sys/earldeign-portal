@@ -43,7 +43,7 @@ export function RequisitionForm({ ctx, projects, categories, supplierInvoices, r
           </div>
           <div className="form-row">
             <div className="field"><label htmlFor="paymentMethod">Payment method</label><select id="paymentMethod" name="paymentMethod" defaultValue={r?.paymentMethod ?? "bank_transfer"}><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option></select></div>
-            <div className="field"><label htmlFor="payFrom">Proposed funding</label><select id="payFrom" name="payFrom" defaultValue={r?.payFrom ?? "funding_partner"}><option value="funding_partner">{ctx.jv.fundingPartner} (increases the loan)</option><option value="jv_income">JV income held (no net loan change)</option></select><span className="hint">The Finance Officer confirms this at approval.</span></div>
+            <div className="field"><label htmlFor="payFrom">Proposed funding</label><select id="payFrom" name="payFrom" defaultValue={r?.payFrom ?? "funding_partner"}><option value="funding_partner">Loan (increases the loan balance)</option><option value="jv_income">JV Income (uses income held; no net loan change)</option></select><span className="hint">The Finance Officer confirms this at approval.</span></div>
           </div>
           <div className="field"><label htmlFor="payeeBankDetails">Payee bank details</label><textarea id="payeeBankDetails" name="payeeBankDetails" defaultValue={r?.payeeBankDetails ?? ""} style={{ minHeight: 64 }} /><span className="hint">Required for bank transfers: bank, branch, account name and number.</span></div>
           {supplierInvoices.length ? (

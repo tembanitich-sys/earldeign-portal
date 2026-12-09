@@ -6,7 +6,8 @@ import { can, ROLE_LABEL } from "@/lib/access";
 import { addDays, fmtDate, todayIso } from "@/lib/dates";
 import { formatMinor, minorToInput } from "@/lib/money";
 import { categoriesOf, eventsOf, projectsOf, userName } from "@/lib/lookups";
-import { entriesForSources, ENTRY_LABEL } from "@/lib/ledger";
+import { balances, entriesForSources, ENTRY_LABEL } from "@/lib/ledger";
+import { fundingLabel } from "@/lib/funding";
 import { POSTED_STATUSES, REQ_STATUS_LABEL, requisitionDetail } from "@/services/requisitions";
 import { listAttachments } from "@/services/attachments";
 import { pendingChangeFor } from "@/services/changes";
@@ -21,6 +22,8 @@ export default async function RequisitionPage({ params }: { params: Promise<{ jv
   const d = await requisitionDetail(db, ctx, id).catch(() => null);
   if (!d) notFound();
   const { r, lines, supplierLink } = d;
+  // Current balances in this requisition's currency, for people who can see the books.
+  const [bal] = can(ctx, "view_finance") ? await balances(db, ctx.jv.id, [r.currency]) : [];
   const base = `/j/${jv}`;
   const projects = await projectsOf(ctx, false);
   const cats = await categoriesOf(ctx, false);
@@ -69,8 +72,8 @@ export default async function RequisitionPage({ params }: { params: Promise<{ jv
           <ActionForm action={requisitionStepAction}>{step("finance")}<input type="hidden" name="step" value="finance" />
             <div className="field"><span className="label">Pay from</span>
               <div className="radio-cards">
-                <label><input type="radio" name="payFrom" value="funding_partner" defaultChecked={r.payFrom === "funding_partner"} /><span><strong>{ctx.jv.fundingPartner}</strong><br /><span className="small muted">Increases the loan by {r.currency} {formatMinor(r.total)}.</span></span></label>
-                <label><input type="radio" name="payFrom" value="jv_income" defaultChecked={r.payFrom === "jv_income"} /><span><strong>JV income held</strong><br /><span className="small muted">Uses income already received; the loan does not change overall.</span></span></label>
+                <label><input type="radio" name="payFrom" value="funding_partner" defaultChecked={r.payFrom === "funding_partner"} /><span><strong>Loan</strong><br /><span className="small muted">Increases the loan by {r.currency} {formatMinor(r.total)}{bal ? <>: from {formatMinor(bal.loan)} to {formatMinor(bal.loan + r.total)}</> : null}.</span></span></label>
+                <label><input type="radio" name="payFrom" value="jv_income" defaultChecked={r.payFrom === "jv_income"} /><span><strong>JV Income</strong><br /><span className="small muted">Uses income already received; the loan does not change overall.{bal ? <> {r.currency} {formatMinor(bal.incomeHeld)} held{bal.incomeHeld < r.total ? ": not enough for this requisition" : ""}.</> : null}</span></span></label>
               </div>
             </div>
             <div className="field"><label htmlFor="comment">Comment</label><textarea id="comment" name="comment" /><span className="hint">Required when returning or rejecting.</span></div>
@@ -135,7 +138,7 @@ export default async function RequisitionPage({ params }: { params: Promise<{ jv
             ["End supplier", r.endSupplier],
             ["Payment method", r.paymentMethod === "cash" ? "Cash" : r.paymentMethod === "bank_transfer" ? "Bank transfer" : "Not recorded"],
             ["Payee bank details", r.payeeBankDetails ? <span className="pre">{r.payeeBankDetails}</span> : null],
-            ["Funding", r.payFrom === "jv_income" ? "JV income held" : ctx.jv.fundingPartner],
+            ["Funding", fundingLabel(r.payFrom)],
             ["Urgency", r.urgency === "urgent" ? "Urgent" : "Normal"],
             ["Required by", r.requiredBy ? fmtDate(r.requiredBy) : null],
             [r.isHistorical ? "Description" : "Justification", r.isHistorical ? r.historicalDescription : r.justification],
@@ -154,6 +157,16 @@ export default async function RequisitionPage({ params }: { params: Promise<{ jv
             ["Change returned", r.acquittalChange !== null ? <Money key="c" minor={r.acquittalChange} currency={r.currency} /> : null],
           ]} />
         </Panel>
+        {bal ? (
+          <Panel title={`Current balances (${r.currency})`}>
+            <Facts items={[
+              ["Loan balance", <Money key="l" currency={r.currency} minor={bal.loan} />],
+              ["JV Income held", <Money key="i" currency={r.currency} minor={bal.incomeHeld} />],
+              ["Net position", <Money key="n" currency={r.currency} minor={bal.net} />],
+              ["As at", fmtDate(todayIso())],
+            ]} />
+          </Panel>
+        ) : null}
       </div>
 
       <Panel title="Line items" flush>

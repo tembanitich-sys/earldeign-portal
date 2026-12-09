@@ -2,9 +2,12 @@ import type { ReactNode } from "react";
 import { requireSuperAdmin } from "@/lib/session";
 import { NavLink } from "@/components/nav-link";
 import { logoutAction } from "@/app/login/actions";
+import { db } from "@/db";
+import { pendingCount } from "@/services/account-requests";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const u = await requireSuperAdmin();
+  const waiting = await pendingCount(db);
   return (
     <div className="shell">
       <nav className="nav" aria-label="Main">
@@ -15,6 +18,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <div className="nav-jv"><div className="label-caps">Platform administration</div><div className="nav-jv-name">Super Admin</div></div>
         <NavLink href="/admin" exact>Joint ventures</NavLink>
         <NavLink href="/admin/users">Users and roles</NavLink>
+        <NavLink href="/admin/requests">Account requests{waiting ? <span className="nav-count">{waiting}</span> : null}</NavLink>
         <NavLink href="/admin/audit">Audit log</NavLink>
         <div className="nav-foot">
           <div style={{ color: "var(--ei-paper)", fontWeight: 600 }}>{u.name}</div>

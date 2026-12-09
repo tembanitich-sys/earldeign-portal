@@ -42,7 +42,7 @@ export default async function NewChange({ params, searchParams }: { params: Prom
     fields.push(field("date", txt("date", "date"), "Disbursement date, or the historical date for imported entries."));
     fields.push(field("amount", <AmountInput id="f_amount" name="f_amount" currency={currency} defaultValue={minorToInput(Number(v.amount))} />));
     fields.push(field("currency", sel("currency", ctx.jv.currencies.map((c) => [c, ccyLabels[c]]))));
-    fields.push(field("payFrom", sel("payFrom", [["funding_partner", ctx.jv.fundingPartner], ["jv_income", "JV income held"]]), "Switch to JV income when a client receipt paid for this expense. Income held must cover it."));
+    fields.push(field("payFrom", sel("payFrom", [["funding_partner", "Loan"], ["jv_income", "JV Income"]]), "Switch to JV income when a client receipt paid for this expense. Income held must cover it."));
     fields.push(field("projectId", sel("projectId", projects.map((p) => [p.id, p.name]), "General / not project-specific")));
     fields.push(field("categoryId", sel("categoryId", cats.map((c) => [c.id, c.name]), "Uncategorised")));
     fields.push(field("payee", txt("payee")));

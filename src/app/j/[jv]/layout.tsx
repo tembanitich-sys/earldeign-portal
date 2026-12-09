@@ -52,6 +52,7 @@ export default async function JvLayout({ children, params }: { children: ReactNo
           </>
         ) : null}
         <div className="nav-section">You</div>
+        {ctx.roles.includes("finance_officer") || ctx.roles.includes("cto") ? <NavLink href={`${base}/team`}>Team</NavLink> : null}
         <NavLink href={`${base}/notifications`}>Notifications{Number(unread.n) ? <span className="nav-count">{unread.n}</span> : null}</NavLink>
         <div className="nav-foot">
           <div style={{ color: "var(--ei-paper)", fontWeight: 600 }}>{ctx.userName}</div>

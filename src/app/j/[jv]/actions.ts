@@ -316,3 +316,21 @@ export async function projectAction(_: FormState, fd: FormData): Promise<FormSta
   revalidatePath(`${base(fd)}/projects`);
   return { ok: "Saved." };
 }
+
+export async function accountRequestAction(_: FormState, fd: FormData): Promise<FormState> {
+  let msg = "";
+  try {
+    const ctx = await ctxOf(fd);
+    const AR = await import("@/services/account-requests");
+    const { clientIp } = await import("@/lib/session");
+    const ip = await clientIp();
+    if (s(fd, "cancel")) { await AR.cancelRequest(db, ctx, s(fd, "cancel"), ip); msg = "Request cancelled."; }
+    else {
+      const r = await AR.requestAccount(db, ctx, { name: s(fd, "name"), email: s(fd, "email"), phone: s(fd, "phone"), ip });
+      msg = `Request sent for ${r.name}. The Super Admin has been notified; ${r.name} gets a welcome email once it is approved.`;
+    }
+    await afterWrite();
+  } catch (e) { return fail(e); }
+  revalidatePath(`${base(fd)}/team`);
+  return { ok: msg };
+}

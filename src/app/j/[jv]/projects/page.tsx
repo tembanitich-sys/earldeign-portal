@@ -47,7 +47,7 @@ export default async function Projects({ params }: { params: Promise<{ jv: strin
         return (
           <Panel key={c} title={c} flush>
             <div className="table-wrap"><table className="data">
-              <thead><tr><th>Project</th><th className="num">Supplier invoices</th><th className="num">Paid by {ctx.jv.fundingPartner}</th><th className="num">Paid from JV income</th><th className="num">Outstanding to suppliers</th><th className="num">Total spend recorded</th></tr></thead>
+              <thead><tr><th>Project</th><th className="num">Supplier invoices</th><th className="num">Paid from Loan</th><th className="num">Paid from JV Income</th><th className="num">Outstanding to suppliers</th><th className="num">Total spend recorded</th></tr></thead>
               <tbody>
                 {rs.map((r) => <tr key={r.project}><td>{r.project}</td><td className="num"><Money minor={r.invoiced} /></td><td className="num"><Money minor={r.paidPartner} /></td><td className="num"><Money minor={r.paidIncome} /></td><td className="num"><Money minor={r.outstanding} /></td><td className="num"><Money minor={r.totalSpend} /></td></tr>)}
                 <tr className="grand"><td>Total {c}</td><td className="num"><Money minor={t.invoiced} /></td><td className="num"><Money minor={t.pp} /></td><td className="num"><Money minor={t.pi} /></td><td className="num"><Money minor={t.out} /></td><td className="num"><Money minor={t.spend} /></td></tr>

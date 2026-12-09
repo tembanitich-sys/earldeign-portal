@@ -147,3 +147,29 @@ export async function logoAction(_: FormState, fd: FormData): Promise<FormState>
   revalidatePath(`/admin/jvs/${id}`);
   return { ok: "Logo saved. It now appears in the JV's screens, sign-in page and documents." };
 }
+
+export async function accountRequestDecisionAction(_: FormState, fd: FormData): Promise<FormState> {
+  const AR = await import("@/services/account-requests");
+  const { afterWrite } = await import("@/lib/actions");
+  const a = await actor();
+  const id = s(fd, "id");
+  let target = "";
+  try {
+    if (s(fd, "decision") === "decline") {
+      await AR.declineRequest(db, a, id, s(fd, "note"));
+      target = "/admin/requests?done=declined";
+    } else {
+      const r = await AR.approveRequest(db, a, id);
+      const { sendMail } = await import("@/lib/mailer");
+      const sent = await sendMail(r.mail.to, r.mail.subject, r.mail.text);
+      await audit(db, { actorId: a.userId, action: sent ? "user.welcome_email_sent" : "user.welcome_email_failed", entityType: "account_request", entityId: id, ip: a.ip });
+      await afterWrite();
+      // Email failed: stay on the page (no refresh) so the temporary password stays visible.
+      if (!sent) return { ok: `Approved, BUT THE EMAIL COULD NOT BE SENT.${r.temporaryPassword ? ` Give ${r.email} this temporary password directly: ${r.temporaryPassword}\nIt is not shown again.` : ""}` };
+      target = `/admin/requests?done=${r.newAccount ? "approved" : "added"}&email=${encodeURIComponent(r.email)}`;
+    }
+    await afterWrite();
+  } catch (e) { return fail(e); }
+  revalidatePath("/admin/requests");
+  redirect(target);
+}

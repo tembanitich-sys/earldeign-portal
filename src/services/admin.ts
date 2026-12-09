@@ -144,7 +144,7 @@ export async function setBudget(db: DB, a: AdminCtx, jvId: string, currency: str
 
 // ---------------------------------------------------------------- users
 
-function phoneOf(input?: string | null): string | null {
+export function phoneOf(input?: string | null): string | null {
   if (!input?.trim()) return null;
   const p = normalisePhone(input);
   assert(p, "Enter the mobile number as 0771 234 567 or +263 771 234 567.");

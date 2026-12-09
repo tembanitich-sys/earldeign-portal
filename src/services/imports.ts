@@ -18,6 +18,7 @@ function mapPayFrom(ctx: Ctx, v: string): string | null {
   const s = v.trim().toLowerCase();
   if (!s || s === "funding_partner" || s === ctx.jv.fundingPartner.toLowerCase() || ctx.jv.fundingPartner.toLowerCase().startsWith(s)) return "funding_partner";
   if (s === "jv_income" || s === "jv income" || s === "income") return "jv_income";
+  if (s === "loan") return "funding_partner";
   return null;
 }
 
@@ -51,7 +52,7 @@ export async function parseImport(db: Executor, ctx: Ctx, csvText: string): Prom
     const project = (d.project ?? "").trim();
     if (project && !projs.some((p) => p.name.toLowerCase() === project.toLowerCase())) err(`project "${project}" does not exist. Add it under JV settings first.`);
     const payFrom = mapPayFrom(ctx, d.pay_from ?? "");
-    if (!payFrom) err(`pay_from "${d.pay_from}" must be "${ctx.jv.fundingPartner}" or "JV income".`);
+    if (!payFrom) err(`pay_from "${d.pay_from}" must be "Loan" or "JV Income".`);
     if (!(d.payee ?? "").trim()) err("payee is empty.");
     if (!(d.description ?? "").trim()) err("description is empty.");
     rows.push({

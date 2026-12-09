@@ -509,4 +509,25 @@ export const auditLog = pgTable("audit_log", {
 }, (t) => [index("audit_jv_at").on(t.jvId, t.at)]);
 
 export type Role = (typeof roleEnum.enumValues)[number];
+
+/**
+ * Accounts the Finance Officer (Finance Clerks) or the CTO (Project Coordinators) ask for in their JV.
+ * Nothing is created until the Super Admin approves (DECISIONS.md 26).
+ */
+export const accountRequests = pgTable("account_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jvId: uuid("jv_id").notNull().references(() => jvs.id),
+  role: roleEnum("role").notNull(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  status: text("status").notNull().default("pending"), // pending | approved | declined | cancelled
+  requestedById: uuid("requested_by_id").notNull().references(() => users.id),
+  requestedRole: roleEnum("requested_role").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedById: uuid("decided_by_id").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionNote: text("decision_note"),
+  userId: uuid("user_id").references(() => users.id),
+}, (t) => [index("account_requests_jv").on(t.jvId, t.status)]);
 export type EntryType = (typeof entryTypeEnum.enumValues)[number];

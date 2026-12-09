@@ -5,9 +5,10 @@ import { can, loadCtx, ROLE_LABEL } from "@/lib/access";
 import { getSession } from "@/lib/session";
 import { fmtDate, fmtDateTime, todayIso } from "@/lib/dates";
 import { amountInWords } from "@/lib/money";
-import { ENTRY_LABEL, statement } from "@/lib/ledger";
+import { balances, ENTRY_LABEL, statement } from "@/lib/ledger";
 import { eventsOf, projectsOf, categoriesOf, userName } from "@/lib/lookups";
 import { View } from "@react-pdf/renderer";
+import { fundingLabel } from "@/lib/funding";
 import { Box, Facts, H3, m, P, pdfKit, renderDoc, Signatures, Table } from "@/lib/pdf";
 import { requisitionDetail, REQ_STATUS_LABEL } from "@/services/requisitions";
 import { getClient, getInvoice, getReceipt, RECEIPT_METHODS, invoiceSettlement } from "@/services/income";
@@ -32,6 +33,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
       const events = await eventsOf(ctx, "requisition", id);
       const project = (await projectsOf(ctx, false)).find((p) => p.id === r.projectId)?.name;
       const category = (await categoriesOf(ctx, false)).find((c) => c.id === r.categoryId)?.name;
+      const [bal] = can(ctx, "view_finance") ? await balances(db, ctx.jv.id, [r.currency]) : [];
       filename = `${r.number}.pdf`;
       buf = await renderDoc({
         jv: ctx.jv, title: "Requisition", number: r.number, subtitle: r.isHistorical ? "Historical entry" : REQ_STATUS_LABEL[r.status], verifyUrl: `${base}/requisitions/${id}`, dense: true,
@@ -40,8 +42,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
             ["Requested by", `${await userName(r.requesterId)} (${ROLE_LABEL[r.requesterRole]})`], ["Date raised", fmtDate(r.createdAt)],
             ["Project", project], ["Category", category], ["Payee", r.payee], ["End supplier", r.endSupplier],
             ["Payment method", r.paymentMethod === "cash" ? "Cash" : r.paymentMethod === "bank_transfer" ? "Bank transfer" : "Not recorded"],
-            ["Funding", r.payFrom === "jv_income" ? "JV income held" : ctx.jv.fundingPartner], ["Urgency", r.urgency === "urgent" ? "Urgent" : "Normal"], ["Required by", r.requiredBy ? fmtDate(r.requiredBy) : null],
+            ["Funding", fundingLabel(r.payFrom)], ["Urgency", r.urgency === "urgent" ? "Urgent" : "Normal"], ["Required by", r.requiredBy ? fmtDate(r.requiredBy) : null],
             ["Payee bank details", r.payeeBankDetails], ["Supplier invoice", supplierLink ? `${supplierLink.si.supplier} ${supplierLink.si.supplierInvoiceNo}` : null],
+            ...(bal ? [
+              [`Loan balance (${fmtDate(new Date())})`, `${r.currency} ${m(bal.loan)}`],
+              [`JV Income held (${fmtDate(new Date())})`, `${r.currency} ${m(bal.incomeHeld)}`],
+            ] as [string, string][] : []),
           ]} columns={3} />
           {r.justification || r.historicalDescription ? <><K.H3>{r.isHistorical ? "Description" : "Justification"}</K.H3><K.P>{r.isHistorical ? r.historicalDescription : r.justification}</K.P></> : null}
           <K.H3>Line items ({r.currency})</K.H3>

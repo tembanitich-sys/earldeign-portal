@@ -205,7 +205,7 @@ export async function financeReview(db: DB, ctx: Ctx, id: string, decision: Deci
     await tx.update(requisitions).set({
       status: next, payFrom, approvedById: decision === "approve" ? ctx.userId : null, updatedAt: new Date(),
     }).where(eq(requisitions.id, id));
-    const label = decision === "approve" ? `Approved (pay from ${payFrom === "jv_income" ? "JV income" : ctx.jv.fundingPartner})` : decision === "return" ? "Returned for correction" : "Rejected";
+    const label = decision === "approve" ? `Approved (funding: ${payFrom === "jv_income" ? "JV Income" : "Loan"})` : decision === "return" ? "Returned for correction" : "Rejected";
     await recordEvent(tx, ctx, "requisition", id, label, "finance_officer", opts.comment);
     await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number}: ${REQ_STATUS_LABEL[next]}`, body: opts.comment, link: link(ctx, id) });
     if (next === "approved") {

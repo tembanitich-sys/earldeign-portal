@@ -1,3 +1,4 @@
+import { fundingLabel } from "@/lib/funding";
 import { db } from "@/db";
 import { can, loadCtx } from "@/lib/access";
 import { getSession } from "@/lib/session";
@@ -33,7 +34,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
   } else if (kind === "requisitions") {
     const list = await listRequisitions(db, ctx);
     rows = [["number", "status", "historical", "date", "requester", "project", "category", "payee", "end_supplier", "currency", "amount", "pay_from", "actual_spent", "change_returned"],
-      ...list.map(({ r, requester, project, category }) => [r.number, REQ_STATUS_LABEL[r.status], r.isHistorical ? "yes" : "", r.isHistorical ? r.historicalDate : r.disbursedAt ?? r.createdAt.toISOString().slice(0, 10), requester, project, category, r.payee, r.endSupplier, r.currency, minorToInput(r.total), r.payFrom, minorToInput(r.acquittalActual), minorToInput(r.acquittalChange)])];
+      ...list.map(({ r, requester, project, category }) => [r.number, REQ_STATUS_LABEL[r.status], r.isHistorical ? "yes" : "", r.isHistorical ? r.historicalDate : r.disbursedAt ?? r.createdAt.toISOString().slice(0, 10), requester, project, category, r.payee, r.endSupplier, r.currency, minorToInput(r.total), fundingLabel(r.payFrom), minorToInput(r.acquittalActual), minorToInput(r.acquittalChange)])];
     name = `requisitions-${ctx.jv.code}-${todayIso()}.csv`;
   } else if (kind === "invoices") {
     const list = await listInvoices(db, ctx);
