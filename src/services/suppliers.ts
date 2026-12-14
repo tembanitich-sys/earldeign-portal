@@ -8,7 +8,7 @@ import { assert, DomainError } from "@/lib/errors";
 import { recordEvent } from "@/lib/events";
 import { parsePositiveAmount } from "@/lib/money";
 
-export const PAID_REQ_STATUSES = ["acquittal_pending", "closed"];
+export const PAID_REQ_STATUSES = ["part_disbursed", "disbursed", "acquittal_pending", "closed"];
 
 export type SupplierLineInput = { projectId: string; description: string; amount: string };
 export type SupplierInvoiceInput = { supplier: string; supplierInvoiceNo: string; invoiceDate: string; currency: string; lines: SupplierLineInput[] };
@@ -118,7 +118,7 @@ export async function projectCosts(db: Executor, ctx: Ctx) {
     .from(supplierPayments).innerJoin(requisitions, eq(requisitions.id, supplierPayments.requisitionId))
     .where(and(inArray(supplierPayments.supplierInvoiceId, invs.map((i) => i.id)), inArray(requisitions.status, PAID_REQ_STATUSES))) : [];
   // All spend recorded against a project (requisitions), regardless of supplier invoices.
-  const spend = await db.select({ projectId: requisitions.projectId, currency: requisitions.currency, payFrom: requisitions.payFrom, v: sql<string>`sum(coalesce(${requisitions.acquittalActual}, ${requisitions.total}))` })
+  const spend = await db.select({ projectId: requisitions.projectId, currency: requisitions.currency, payFrom: requisitions.payFrom, v: sql<string>`sum(case when ${requisitions.isHistorical} then ${requisitions.total} when ${requisitions.disbursedTotal} > 0 then ${requisitions.disbursedTotal} else coalesce(${requisitions.acquittalActual}, ${requisitions.total}) end)` })
     .from(requisitions).where(and(eq(requisitions.jvId, ctx.jv.id), inArray(requisitions.status, PAID_REQ_STATUSES)))
     .groupBy(requisitions.projectId, requisitions.currency, requisitions.payFrom);
 

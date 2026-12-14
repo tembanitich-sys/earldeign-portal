@@ -46,7 +46,7 @@ export default async function JvLayout({ children, params }: { children: ReactNo
             <NavLink href={`${base}/changes`}>Change requests</NavLink>
             <NavLink href={`${base}/reports`}>Reports</NavLink>
             {can(ctx, "record_conversion") ? <NavLink href={`${base}/conversions`}>Currency conversions</NavLink> : null}
-            {can(ctx, "import_history") ? <NavLink href={`${base}/import`}>Historical import</NavLink> : null}
+            <NavLink href={`${base}/history`}>Historical records</NavLink>
             <NavLink href={`${base}/periods`}>Periods</NavLink>
             <NavLink href={`${base}/audit`}>Audit log</NavLink>
           </>

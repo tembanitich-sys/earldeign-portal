@@ -10,10 +10,10 @@ import { eventsOf, projectsOf, categoriesOf, userName } from "@/lib/lookups";
 import { View } from "@react-pdf/renderer";
 import { fundingLabel } from "@/lib/funding";
 import { Box, Facts, H3, m, P, pdfKit, renderDoc, Signatures, Table } from "@/lib/pdf";
-import { requisitionDetail, REQ_STATUS_LABEL } from "@/services/requisitions";
+import { listDisbursements, requisitionDetail, REQ_STATUS_LABEL } from "@/services/requisitions";
 import { getClient, getInvoice, getReceipt, RECEIPT_METHODS, invoiceSettlement } from "@/services/income";
 import { clientStatement } from "@/services/reports";
-import { openingBalanceReport } from "@/services/imports";
+import { openingBalanceReport } from "@/services/history";
 
 export async function GET(req: Request, { params }: { params: Promise<{ jv: string; type: string; id: string }> }) {
   const { jv, type, id } = await params;
@@ -31,6 +31,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
       const K = pdfKit(true);
       const { r, lines, supplierLink } = await requisitionDetail(db, ctx, id);
       const events = await eventsOf(ctx, "requisition", id);
+      const paid = await listDisbursements(db, id);
+      const pendingAmt = r.total - r.disbursedTotal - (r.cancelledRemainder ?? 0);
       const project = (await projectsOf(ctx, false)).find((p) => p.id === r.projectId)?.name;
       const category = (await categoriesOf(ctx, false)).find((c) => c.id === r.categoryId)?.name;
       const [bal] = can(ctx, "view_finance") ? await balances(db, ctx.jv.id, [r.currency]) : [];
@@ -56,16 +58,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
           <K.H3>Approvals recorded in the portal</K.H3>
           {events.length ? <K.Table cols={[{ label: "When", width: "24%" }, { label: "Who", width: "26%" }, { label: "Action", width: "50%" }]}
             rows={events.map(({ e, who }) => [fmtDateTime(e.at), `${who}${e.actorRole ? `, ${ROLE_LABEL[e.actorRole as keyof typeof ROLE_LABEL] ?? e.actorRole}` : ""}`, `${e.action}${e.comment ? `: "${e.comment}"` : ""}`])} /> : <K.P small>None yet.</K.P>}
-          {/* Disbursement, acquittal and signatures stay together on one page. */}
+          {paid.length ? <><K.H3>Payments ({r.currency})</K.H3>
+            <K.Table cols={[{ label: "Date", width: "20%" }, { label: "Method", width: "22%" }, { label: "Reference", width: "38%" }, { label: "Amount", width: "20%", num: true }]}
+              rows={paid.map(({ d }) => [fmtDate(d.disbursedOn), d.method === "cash" ? "Cash" : "Bank transfer", d.reference ?? "–", m(d.amount)])}
+              totals={[[`Paid ${r.currency}`, null, null, m(r.disbursedTotal)], ...(pendingAmt > 0 ? [[`Balance pending`, null, null, m(pendingAmt)] as (string | null)[]] : [])]} /></> : null}
+          {/* Signatures stay together on one page. Disbursed by is filled in by hand. */}
           <View wrap={false}>
-          <K.Columns>{[
-            <View key="d"><K.H3>Disbursement</K.H3>
-              <K.Facts columns={2} items={[["Method", r.disbursementMethod === "cash" ? "Cash" : r.disbursementMethod ? "Bank transfer" : null], ["Date", r.disbursedAt ? fmtDate(r.disbursedAt) : null], ["Reference", r.disbursementRef], ["Disbursed by", await userName(r.disbursedById)]]} /></View>,
-            <View key="a"><K.H3>Acquittal</K.H3>
-              <K.Facts columns={2} items={[["Actual spent", r.acquittalActual !== null ? `${r.currency} ${m(r.acquittalActual)}` : null], ["Change returned", r.acquittalChange !== null ? `${r.currency} ${m(r.acquittalChange)}` : null]]} /></View>,
-          ]}</K.Columns>
-          <K.Signatures labels={["Requested by", "Reviewed by (CTO)", "Approved by (Finance Officer)"]} />
-          <K.Signatures labels={["Disbursed by (Finance Clerk)", "Received by (payee)", "Acquittal checked by"]} />
+          <K.H3>Signatures</K.H3>
+          <K.Signatures labels={["Requested by", r.requesterRole === "project_coordinator" ? "Reviewed by (CTO)" : "Checked by (Finance Clerk)", r.requesterRole === "project_coordinator" ? "Checked by (Finance Clerk)" : "Approved by (Finance Officer)", ...(r.requesterRole === "project_coordinator" ? ["Approved by (Finance Officer)"] : [])]} />
+          <K.Signatures labels={["Authorised by (CEO)", "Disbursed by", "Received by (payee)"]} />
           </View>
         </>),
       });
@@ -147,7 +148,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
       const rep = await openingBalanceReport(db, ctx);
       filename = `opening-balance-${ctx.jv.code}.pdf`;
       buf = await renderDoc({
-        jv: ctx.jv, title: "Opening balance report", number: "Historical entries from the manual cash recon", verifyUrl: `${base}/import`, landscape: true,
+        jv: ctx.jv, title: "Opening balance report", number: "Historical entries from the manual cash recon", verifyUrl: `${base}/history`, landscape: true,
         children: (<>
           {Object.entries(rep.byCurrency).map(([c, total]) => (<>
             <H3>{c} by category</H3>

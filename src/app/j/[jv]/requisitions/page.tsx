@@ -8,7 +8,7 @@ import { Empty, Money, PageHead, Panel, PeriodContext, Status } from "@/componen
 
 export const metadata = { title: "Requisitions" };
 
-const TABS: [string, string][] = [["open", "Open"], ["cto_review", "CTO review"], ["finance_review", "Finance approval"], ["approved", "To disburse"], ["acquittal_pending", "Acquittal"], ["closed", "Closed"], ["historical", "Historical"], ["", "All"]];
+const TABS: [string, string][] = [["open", "Open"], ["cto_review", "CTO review"], ["clerk_check", "Clerk check"], ["finance_review", "Finance approval"], ["approved", "To sign and pay"], ["part_disbursed", "Part paid"], ["disbursed", "Disbursed"], ["historical", "Historical"], ["", "All"]];
 
 export default async function Requisitions({ params, searchParams }: { params: Promise<{ jv: string }>; searchParams: Promise<{ status?: string }> }) {
   const { jv } = await params;

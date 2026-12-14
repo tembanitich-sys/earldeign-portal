@@ -204,9 +204,53 @@ export const requisitions = pgTable("requisitions", {
   acquittalChange: money("acquittal_change"),
   acquittalNote: text("acquittal_note"),
   acquittalSubmittedAt: timestamp("acquittal_submitted_at", { withTimezone: true }),
+  /** Finance Clerk's check (DECISIONS.md 28): acknowledged, not approved. */
+  checkedById: uuid("checked_by_id").references(() => users.id),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  /** Sum of active disbursements; status is part_disbursed until it reaches total (or the rest is cancelled). */
+  disbursedTotal: money("disbursed_total").notNull().default(0),
+  cancelledRemainder: money("cancelled_remainder"),
+  remainderReason: text("remainder_reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("requisitions_number_uq").on(t.jvId, t.number), index("requisitions_jv_status").on(t.jvId, t.status)]);
+
+/** Each payment against a requisition. A requisition can be paid in parts. */
+export const disbursements = pgTable("disbursements", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jvId: uuid("jv_id").notNull().references(() => jvs.id),
+  requisitionId: uuid("requisition_id").notNull().references(() => requisitions.id),
+  amount: money("amount").notNull(),
+  disbursedOn: date("disbursed_on").notNull(),
+  method: text("method").notNull(),
+  reference: text("reference"),
+  recordedById: uuid("recorded_by_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("disbursements_req").on(t.requisitionId)]);
+
+/**
+ * Historical records captured one by one by the Finance Clerk from the paper files. Nothing reaches the
+ * books until the CTO confirms the entry; then it becomes a real requisition, invoice or receipt.
+ */
+export const historicalEntries = pgTable("historical_entries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  jvId: uuid("jv_id").notNull().references(() => jvs.id),
+  kind: text("kind").notNull(), // payment | invoice | receipt
+  status: text("status").notNull().default("pending"), // pending | returned | confirmed | withdrawn
+  payload: jsonb("payload").notNull(),
+  summary: text("summary").notNull(),
+  currency: text("currency").notNull(),
+  amount: money("amount").notNull(),
+  entryDate: date("entry_date").notNull(),
+  capturedById: uuid("captured_by_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedById: uuid("reviewed_by_id").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: text("review_note"),
+  resultType: text("result_type"),
+  resultId: uuid("result_id"),
+}, (t) => [index("historical_entries_jv").on(t.jvId, t.status)]);
 
 export const requisitionLines = pgTable("requisition_lines", {
   id: uuid("id").primaryKey().defaultRandom(),

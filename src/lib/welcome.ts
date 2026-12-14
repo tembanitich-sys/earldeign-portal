@@ -5,25 +5,27 @@ import { appUrl } from "./notify";
 /** What each role can do, in plain words, for the welcome email. Keep in step with PERMS in access.ts. */
 export const ROLE_CAN: Record<Role, string[]> = {
   cto: [
-    "raise requisitions (they go straight to the Finance Officer)",
-    "review, approve or return requisitions from the Project Coordinator",
-    "raise invoice requests and record supplier invoices",
+    "raise requisitions (they go to the Finance Clerk's check, then the Finance Officer)",
+    "review, forward or return requisitions from the Project Coordinator",
+    "confirm the historical records the Finance Clerk captures",
+    "raise invoice requests, record supplier invoices and ask for Project Coordinator accounts",
     "propose and authorise changes to posted records together with the Finance Officer",
-    "add or deactivate projects, and see every report",
   ],
   project_coordinator: [
     "raise requisitions and invoice requests (they go to the CTO first)",
-    "follow your own requests and acquit the funds you received",
+    "follow your own requests through to payment",
   ],
   finance_officer: [
-    "approve, reject or return requisitions",
+    "approve, reject or return requisitions after the Finance Clerk's check, and cancel unpaid balances",
     "issue invoices and credit notes, and record currency conversions",
-    "approve acquittals, close months, and authorise historical imports",
+    "close months and ask for Finance Clerk accounts",
     "propose and authorise changes to posted records together with the CTO",
   ],
   finance_clerk: [
-    "disburse approved requisitions (cash or bank transfer) with proof of payment",
+    "check and acknowledge requisitions before the Finance Officer approves",
+    "print approved requisitions for signature (including the CEO), upload the signed copy and record payments, including part payments",
     "record receipts from clients and allocate them to invoices",
+    "capture historical payments, invoices and receipts for the CTO to confirm",
   ],
   partner_viewer: [
     "see the loan book, debtors, requisitions and reports (read-only)",

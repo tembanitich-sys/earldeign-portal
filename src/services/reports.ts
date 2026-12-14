@@ -1,7 +1,7 @@
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { Executor } from "@/db";
 import {
-  budgets, changeRequests, clients, importBatches, invoiceRequests, invoices, jvs, memberships, requisitions,
+  budgets, changeRequests, clients, historicalEntries, invoiceRequests, invoices, jvs, memberships, requisitions,
 } from "@/db/schema";
 import { can, type Ctx } from "@/lib/access";
 import { addDays, daysBetween, todayIso } from "@/lib/dates";
@@ -42,9 +42,17 @@ export async function myActions(db: Executor, ctx: Ctx): Promise<ActionItem[]> {
     return Number(r.n);
   };
   if (can(ctx, "cto_review")) items.push({ label: "Requisitions awaiting CTO review", count: await countReq("cto_review"), href: `${base}/requisitions?status=cto_review` });
-  if (can(ctx, "finance_review")) items.push({ label: "Requisitions awaiting finance approval", count: await countReq("finance_review"), href: `${base}/requisitions?status=finance_review` });
-  if (can(ctx, "disburse")) items.push({ label: "Approved requisitions to disburse", count: await countReq("approved"), href: `${base}/requisitions?status=approved` });
-  if (can(ctx, "approve_acquittal")) items.push({ label: "Acquittals awaiting approval", count: await countReq("acquittal_pending", sql`${requisitions.acquittalSubmittedAt} is not null`), href: `${base}/requisitions?status=acquittal_pending` });
+  if (can(ctx, "clerk_check")) items.push({ label: "Requisitions awaiting your check", count: await countReq("clerk_check"), href: `${base}/requisitions?status=clerk_check` });
+  if (can(ctx, "finance_review")) items.push({ label: "Requisitions awaiting your approval", count: await countReq("finance_review"), href: `${base}/requisitions?status=finance_review` });
+  if (can(ctx, "disburse")) {
+    items.push({ label: "Approved: print, get signed, pay", count: await countReq("approved"), href: `${base}/requisitions?status=approved` });
+    items.push({ label: "Part paid: balance pending", count: await countReq("part_disbursed"), href: `${base}/requisitions?status=part_disbursed` });
+  }
+  if (can(ctx, "capture_history") || can(ctx, "verify_history")) {
+    const st = can(ctx, "verify_history") ? "pending" : "returned";
+    const [h] = await db.select({ n: sql<string>`count(*)` }).from(historicalEntries).where(and(eq(historicalEntries.jvId, ctx.jv.id), eq(historicalEntries.status, st)));
+    items.push({ label: can(ctx, "verify_history") ? "Historical entries to verify" : "Historical entries returned to you", count: Number(h.n), href: `${base}/history` });
+  }
   if (can(ctx, "cto_review") || can(ctx, "issue_invoice")) {
     const st = can(ctx, "issue_invoice") ? "finance_review" : "cto_review";
     const [r] = await db.select({ n: sql<string>`count(*)` }).from(invoiceRequests).where(and(eq(invoiceRequests.jvId, ctx.jv.id), eq(invoiceRequests.status, st), sql`${invoiceRequests.requesterId} <> ${ctx.userId}`));
@@ -54,19 +62,15 @@ export async function myActions(db: Executor, ctx: Ctx): Promise<ActionItem[]> {
     const counterOf = ctx.roles.includes("cto") && ctx.roles.includes("finance_officer") ? null : ctx.roles.includes("cto") ? "finance_officer" : "cto";
     const [r] = await db.select({ n: sql<string>`count(*)` }).from(changeRequests).where(and(eq(changeRequests.jvId, ctx.jv.id), eq(changeRequests.status, "pending"), sql`${changeRequests.proposerId} <> ${ctx.userId}`, counterOf ? eq(changeRequests.proposerRole, counterOf) : sql`true`));
     items.push({ label: "Changes awaiting your authorisation", count: Number(r.n), href: `${base}/changes` });
-    const [b] = await db.select({ n: sql<string>`count(*)` }).from(importBatches).where(and(eq(importBatches.jvId, ctx.jv.id), eq(importBatches.status, "pending"), sql`${importBatches.uploadedById} <> ${ctx.userId}`));
-    if (Number(b.n)) items.push({ label: "Historical import awaiting authorisation", count: Number(b.n), href: `${base}/import` });
   }
   const [mine] = await db.select({ n: sql<string>`count(*)` }).from(requisitions).where(and(eq(requisitions.jvId, ctx.jv.id), eq(requisitions.requesterId, ctx.userId), inArray(requisitions.status, ["returned", "draft"])));
   if (Number(mine.n)) items.push({ label: "Your drafts and returned requisitions", count: Number(mine.n), href: `${base}/requisitions?status=open` });
-  const [acq] = await db.select({ n: sql<string>`count(*)` }).from(requisitions).where(and(eq(requisitions.jvId, ctx.jv.id), eq(requisitions.requesterId, ctx.userId), eq(requisitions.status, "acquittal_pending"), sql`${requisitions.acquittalSubmittedAt} is null`));
-  if (Number(acq.n)) items.push({ label: "Your acquittals to submit", count: Number(acq.n), href: `${base}/requisitions?status=acquittal_pending` });
   return items;
 }
 
-export async function overdueAcquittals(db: Executor, ctx: Ctx) {
-  const cutoff = addDays(todayIso(), -ctx.jv.acquittalDays);
-  return db.select().from(requisitions).where(and(eq(requisitions.jvId, ctx.jv.id), eq(requisitions.status, "acquittal_pending"), sql`${requisitions.acquittalSubmittedAt} is null`, sql`${requisitions.disbursedAt} < ${cutoff}`)).orderBy(asc(requisitions.disbursedAt));
+/** Approved or part-paid requisitions with money still to pay. */
+export async function pendingPayments(db: Executor, ctx: Ctx) {
+  return db.select().from(requisitions).where(and(eq(requisitions.jvId, ctx.jv.id), inArray(requisitions.status, ["approved", "part_disbursed"]))).orderBy(asc(requisitions.createdAt));
 }
 
 export async function overdueInvoices(db: Executor, ctx: Ctx) {

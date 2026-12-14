@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll } from "vitest";
 import { sql, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { ledgerEntries } from "@/db/schema";
+import { attachments, ledgerEntries } from "@/db/schema";
 import { balances } from "@/lib/ledger";
 import { loadCtx } from "@/lib/access";
 import { todayIso } from "@/lib/dates";
@@ -9,7 +9,7 @@ import * as R from "@/services/requisitions";
 import * as I from "@/services/income";
 import * as S from "@/services/suppliers";
 import * as C from "@/services/changes";
-import * as M from "@/services/imports";
+import * as H from "@/services/history";
 import * as P from "@/services/periods";
 import * as A from "@/services/admin";
 import { currencySummaries } from "@/services/reports";
@@ -23,10 +23,21 @@ async function paidRequisition(w: World, opts: { amount?: string; payFrom?: stri
     currency: opts.currency ?? "USD", payee: "Dev House", paymentMethod: "bank_transfer", payeeBankDetails: "CBZ 123",
     payFrom: opts.payFrom ?? "funding_partner", supplierInvoiceId: opts.supplierInvoiceId, lines: [line("Development fees", opts.amount ?? "1000")],
   });
-  await R.submitRequisition(db, w.cto, r.id);
-  await R.financeReview(db, w.fo, r.id, "approve", { payFrom: opts.payFrom ?? "funding_partner" });
-  await R.disburse(db, w.fc, r.id, { method: opts.method ?? "bank_transfer", date: todayIso(), reference: "TT1" });
+  await approvedAndSigned(w, r.id, opts.payFrom);
+  await R.disburse(db, w.fc, r.id, { amount: opts.amount ?? "1000", method: opts.method ?? "bank_transfer", date: todayIso(), reference: "TT1" });
   return r;
+}
+
+/** Submit → Finance Clerk check → Finance Officer approval → signed copy on file. */
+async function approvedAndSigned(w: World, id: string, payFrom = "funding_partner") {
+  await R.submitRequisition(db, w.cto, id);
+  await R.clerkCheck(db, w.fc, id, "acknowledge");
+  await R.financeReview(db, w.fo, id, "approve", { payFrom });
+  await signed(w, id);
+}
+
+async function signed(w: World, id: string) {
+  await db.insert(attachments).values({ jvId: w.jv.id, ownerType: "requisition", ownerId: id, kind: "signed_copy", filename: "signed.pdf", mime: "application/pdf", size: 1, storageKey: `t/${id}`, uploadedById: w.fc.userId });
 }
 
 let landFortune: string;
@@ -78,6 +89,10 @@ describe("SPEC section 14 acceptance tests", () => {
     expect((await R.getRequisition(db, w.cto, r.id)).status).toBe("cto_review");
     await expect(R.financeReview(db, w.fo, r.id, "approve")).rejects.toThrow(/not waiting for finance/);
     await R.ctoReview(db, w.cto, r.id, "approve");
+    expect((await R.getRequisition(db, w.cto, r.id)).status).toBe("clerk_check");
+    await expect(R.financeReview(db, w.fo, r.id, "approve")).rejects.toThrow(/not waiting for finance/);
+    await expect(R.clerkCheck(db, w.fo, r.id, "acknowledge")).rejects.toThrow(/permission/);
+    await R.clerkCheck(db, w.fc, r.id, "acknowledge");
     expect((await R.getRequisition(db, w.cto, r.id)).status).toBe("finance_review");
   });
 
@@ -88,7 +103,7 @@ describe("SPEC section 14 acceptance tests", () => {
     const pcReq = await R.createRequisition(db, w.pc, { currency: "USD", payee: "Y", paymentMethod: "cash", lines: [line("Item", "10")] });
     await R.submitRequisition(db, w.pc, pcReq.id);
     await expect(R.ctoReview(db, w.pc, pcReq.id, "approve")).rejects.toThrow(/permission/);
-    await expect(R.disburse(db, w.fo, r.id, { method: "cash", date: todayIso() })).rejects.toThrow(/permission/);
+    await expect(R.disburse(db, w.fo, r.id, { amount: "10", method: "cash", date: todayIso() })).rejects.toThrow(/permission/);
     // Hard rule: a second role in the same JV is refused, by the service and by the database.
     const two = await makeUser("Two Roles");
     await A.grantRole(db, w.admin, two.id, w.jv.id, "finance_officer");
@@ -122,9 +137,8 @@ describe("SPEC section 14 acceptance tests", () => {
 
   it("8. a JV-income payment is blocked when income held is insufficient", async () => {
     const r = await R.createRequisition(db, w.cto, { currency: "ZWG", payee: "X", paymentMethod: "cash", payFrom: "jv_income", lines: [line("Item", "50")] });
-    await R.submitRequisition(db, w.cto, r.id);
-    await R.financeReview(db, w.fo, r.id, "approve", { payFrom: "jv_income" });
-    await expect(R.disburse(db, w.fc, r.id, { method: "cash", date: todayIso() })).rejects.toThrow(/Not enough JV income held in ZWG/);
+    await approvedAndSigned(w, r.id, "jv_income");
+    await expect(R.disburse(db, w.fc, r.id, { amount: "50", method: "cash", date: todayIso() })).rejects.toThrow(/Not enough JV Income held in ZWG/);
     expect((await R.getRequisition(db, w.cto, r.id)).status).toBe("approved");
   });
 
@@ -144,31 +158,55 @@ describe("SPEC section 14 acceptance tests", () => {
     await I.createExternalInvoice(db, w.fo, { ...input, sourceSystem: "BusRep / TrackStar" });
   });
 
-  it("11. the supplied historical CSV totals USD 8,593 and stays inactive until authorised", async () => {
+  it("11. historical records: captured by the Finance Clerk, live only once the CTO confirms", async () => {
     const w3 = await world();
-    const csv = fs.readFileSync("tests/fixtures/Bullion_JV_historical_import.csv", "utf8");
-    const parsed = await M.parseImport(db, w3.cto, csv);
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.rows.length).toBe(22);
-    expect(parsed.totals.USD).toBe(859300);
-    const batch = await M.createImportBatch(db, w3.cto, "recon.csv", csv);
+    const lf = await I.saveClient(db, w3.fo, { name: "Land Fortune" });
+    const pay = await H.captureEntry(db, w3.fc, "payment", { date: "2026-10-05", payee: "Vertico", description: "Hosting", currency: "USD", amount: "300", payFrom: "funding_partner", method: "bank_transfer" });
     expect((await usd(w3)).loan).toBe(0);
-    await expect(M.decideImport(db, w3.cto, batch.id, "authorise")).rejects.toThrow(/counter-party/);
-    await M.decideImport(db, w3.fo, batch.id, "authorise");
-    expect((await usd(w3)).loan).toBe(859300);
-    const report = await M.openingBalanceReport(db, w3.fo);
-    expect(report.byCurrency.USD).toBe(859300);
-    expect(report.flagged.length).toBe(22);
+    await expect(H.captureEntry(db, w3.cto, "payment", { date: "2026-10-05", payee: "X", description: "Y", currency: "USD", amount: "1", payFrom: "funding_partner", method: "cash" })).rejects.toThrow(/permission/);
+    await expect(H.confirmEntry(db, w3.fo, pay.id)).rejects.toThrow(/permission/);
+    await H.returnEntry(db, w3.cto, pay.id, "Amount on the voucher is 350");
+    await H.captureEntry(db, w3.fc, "payment", { date: "2026-10-05", payee: "Vertico", description: "Hosting", currency: "USD", amount: "350", payFrom: "funding_partner", method: "bank_transfer" }, pay.id);
+    const out = await H.confirmEntry(db, w3.cto, pay.id);
+    expect((await usd(w3)).loan).toBe(35000);
+    const r = await R.getRequisition(db, w3.fo, out.resultId);
+    expect(r.isHistorical && r.historicalDate === "2026-10-05" && r.status === "disbursed").toBe(true);
+    // Invoice then a part payment against it.
+    const inv = await H.captureEntry(db, w3.fc, "invoice", { clientId: lf.id, originalNumber: "INV-17", fiscalNumber: "FD-17", issueDate: "2026-09-01", currency: "USD", description: "System build", amount: "9000", vat: "zero" });
+    const invOut = await H.confirmEntry(db, w3.cto, inv.id);
+    const rc = await H.captureEntry(db, w3.fc, "receipt", { clientId: lf.id, date: "2026-09-20", currency: "USD", amount: "4500", method: "bank_transfer", allocations: [{ invoiceId: invOut.resultId, amount: "4500" }] });
+    expect((await usd(w3)).incomeHeld).toBe(0);
+    await H.confirmEntry(db, w3.cto, rc.id);
+    expect((await usd(w3)).incomeHeld).toBe(450000);
+    const issued = await I.getInvoice(db, w3.fo, invOut.resultId);
+    expect(issued.status).toBe("part_paid");
+    expect(issued.fiscalInvoiceNo).toBe("FD-17");
+    await expect(H.confirmEntry(db, w3.cto, rc.id)).rejects.toThrow(/not waiting/);
+    const report = await H.openingBalanceReport(db, w3.fo);
+    expect(report.byCurrency.USD).toBe(35000);
   });
 
-  it("12. an acquittal with change returned reduces the loan by the change", async () => {
+  it("12. part payments: balance stays pending; the Finance Officer can cancel the rest; signed copy required", async () => {
     const w4 = await world();
-    const r = await paidRequisition(w4, { amount: "500", method: "cash" });
-    expect((await usd(w4)).loan).toBe(50000);
-    await R.submitAcquittal(db, w4.cto, r.id, { actual: "430" });
-    await R.decideAcquittal(db, w4.fo, r.id, "approve");
-    expect((await usd(w4)).loan).toBe(43000);
-    expect((await R.getRequisition(db, w4.cto, r.id)).status).toBe("closed");
+    const r = await R.createRequisition(db, w4.cto, { currency: "USD", payee: "Dev House", paymentMethod: "cash", lines: [line("Work", "500")] });
+    await R.submitRequisition(db, w4.cto, r.id);
+    await R.clerkCheck(db, w4.fc, r.id, "acknowledge");
+    await R.financeReview(db, w4.fo, r.id, "approve");
+    await expect(R.disburse(db, w4.fc, r.id, { amount: "300", method: "cash", date: todayIso() })).rejects.toThrow(/signed copy/);
+    await signed(w4, r.id);
+    await R.disburse(db, w4.fc, r.id, { amount: "300", method: "cash", date: todayIso() });
+    let x = await R.getRequisition(db, w4.cto, r.id);
+    expect(x.status).toBe("part_disbursed");
+    expect((await usd(w4)).loan).toBe(30000);
+    await expect(R.disburse(db, w4.fc, r.id, { amount: "250", method: "cash", date: todayIso() })).rejects.toThrow(/balance pending/);
+    await R.disburse(db, w4.fc, r.id, { amount: "100", method: "cash", date: todayIso() });
+    await expect(R.cancelRemainder(db, w4.fc, r.id, "x")).rejects.toThrow(/permission/);
+    await R.cancelRemainder(db, w4.fo, r.id, "Supplier gave a discount");
+    x = await R.getRequisition(db, w4.cto, r.id);
+    expect(x.status).toBe("disbursed");
+    expect(x.disbursedTotal).toBe(40000);
+    expect(x.cancelledRemainder).toBe(10000);
+    expect((await usd(w4)).loan).toBe(40000);
   });
 
   it("13. a change request has no effect until the counter-party authorises it", async () => {
@@ -215,18 +253,16 @@ describe("SPEC section 14 acceptance tests", () => {
 });
 
 describe("Further rules", () => {
-  it("historical row switched to JV income after the receipt is captured", async () => {
+  it("historical payment switched to JV Income after the receipt is captured", async () => {
     const w = await world();
-    const csv = fs.readFileSync("tests/fixtures/Bullion_JV_historical_import.csv", "utf8");
-    const b = await M.createImportBatch(db, w.fo, "recon.csv", csv);
-    await M.decideImport(db, w.cto, b.id, "authorise");
+    const e = await H.captureEntry(db, w.fc, "payment", { date: "2026-09-10", payee: "Dev", description: "Development", currency: "USD", amount: "1800", payFrom: "funding_partner", method: "bank_transfer" });
+    const { resultId } = await H.confirmEntry(db, w.cto, e.id);
     const c = await I.saveClient(db, w.fo, { name: "Land Fortune" });
     await I.recordReceipt(db, w.fc, { clientId: c.id, receivedDate: "2026-10-01", currency: "USD", amount: "4500", method: "bank_transfer", allocations: [] });
-    const [dev] = (await R.listRequisitions(db, w.fo, { status: "historical" })).filter((x) => x.r.total === 180000);
-    const cr = await C.proposeChange(db, w.cto, "requisition", dev.r.id, { payFrom: "jv_income" }, "Paid from Land Fortune receipt");
+    const cr = await C.proposeChange(db, w.cto, "requisition", resultId, { payFrom: "jv_income" }, "Paid from Land Fortune receipt");
     await C.decideChange(db, w.fo, cr.id, "authorise");
     const bal = await usd(w);
-    expect(bal.loan).toBe(859300 - 180000);
+    expect(bal.loan).toBe(0);
     expect(bal.incomeHeld).toBe(450000 - 180000);
   });
 
@@ -299,15 +335,18 @@ describe("Notifications", () => {
     expect(t.length).toBeLessThanOrEqual(160);
   });
 
-  it("CTO submission notifies the Finance Officer; the decision goes back to the CTO, by email and SMS", async () => {
+  it("CTO submission notifies the Finance Clerk, then the Finance Officer; the decision goes back to the CTO, by email and SMS", async () => {
     const { notifications, users } = await import("@/db/schema");
     const { eq } = await import("drizzle-orm");
     const w = await world();
     await db.update(users).set({ phone: "+263771234567" }).where(eq(users.id, w.fo.userId));
     const r = await R.createRequisition(db, w.cto, { currency: "USD", payee: "X", paymentMethod: "cash", lines: [line("Item", "10")] });
     await R.submitRequisition(db, w.cto, r.id);
+    const toFc = await db.select().from(notifications).where(eq(notifications.userId, w.fc.userId));
+    expect(toFc.some((n) => n.title.includes("awaits your check"))).toBe(true);
+    await R.clerkCheck(db, w.fc, r.id, "acknowledge");
     const toFo = await db.select().from(notifications).where(eq(notifications.userId, w.fo.userId));
-    expect(toFo.some((n) => n.title.includes("awaits your review") && n.smsWanted)).toBe(true);
+    expect(toFo.some((n) => n.title.includes("awaits your approval") && n.smsWanted)).toBe(true);
     await R.financeReview(db, w.fo, r.id, "approve");
     const toCto = await db.select().from(notifications).where(eq(notifications.userId, w.cto.userId));
     expect(toCto.some((n) => n.title.includes("Approved"))).toBe(true);

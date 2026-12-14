@@ -12,7 +12,7 @@ export function JvSettingsFields({ jv, creating }: { jv?: JvRow; creating?: bool
         <div className="form-row">
           <div className="field"><label htmlFor="code">Subdomain code</label><input id="code" name="code" defaultValue={jv?.code} placeholder="bullion" /><span className="hint">Becomes code.earldeign.co.zw and /j/code.</span></div>
           <div className="field"><label htmlFor="shortCode">Numbering prefix</label><input id="shortCode" name="shortCode" defaultValue={jv?.shortCode} placeholder="BT" readOnly={!creating} /><span className="hint">{creating ? "2 to 5 capitals, e.g. BT gives BT-REQ-2026-0001. Cannot change later." : "Fixed once the JV exists."}</span></div>
-          <div className="field"><label htmlFor="acquittalDays">Acquittal period (days)</label><input id="acquittalDays" name="acquittalDays" inputMode="numeric" defaultValue={jv?.acquittalDays ?? 14} /></div>
+          <input type="hidden" name="acquittalDays" value={jv?.acquittalDays ?? 14} />
         </div>
         <div className="field"><span className="label">Currencies (each keeps its own balance)</span>
           <div className="checks">{CURRENCIES.map((c) => <label key={c}><input type="checkbox" name="currencies" value={c} defaultChecked={jv ? jv.currencies.includes(c) : true} />{CURRENCY_LABEL[c]}</label>)}</div></div>

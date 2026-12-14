@@ -12,7 +12,6 @@ import * as R from "@/services/requisitions";
 import * as I from "@/services/income";
 import * as S from "@/services/suppliers";
 import * as C from "@/services/changes";
-import * as M from "@/services/imports";
 import * as P from "@/services/periods";
 import { addAttachment } from "@/services/attachments";
 
@@ -55,16 +54,17 @@ export async function requisitionStepAction(_: FormState, fd: FormData): Promise
     if (step === "submit") await R.submitRequisition(db, ctx, id);
     else if (step === "cancel") await R.cancelRequisition(db, ctx, id);
     else if (step === "cto") await R.ctoReview(db, ctx, id, decision, s(fd, "comment"));
+    else if (step === "clerk") await R.clerkCheck(db, ctx, id, s(fd, "decision") === "return" ? "return" : "acknowledge", s(fd, "comment"));
     else if (step === "finance") await R.financeReview(db, ctx, id, decision, { comment: s(fd, "comment"), payFrom: s(fd, "payFrom") });
-    else if (step === "disburse") {
-      await R.disburse(db, ctx, id, { method: s(fd, "method"), date: s(fd, "date"), reference: s(fd, "reference") });
+    else if (step === "signed") {
+      const file = fd.get("signed");
+      if (!(file instanceof File) || file.size === 0) return { error: "Choose the scan of the signed requisition." };
+      await addAttachment(db, ctx, "requisition", id, "signed_copy", file);
+    } else if (step === "disburse") {
+      await R.disburse(db, ctx, id, { amount: s(fd, "amount"), method: s(fd, "method"), date: s(fd, "date"), reference: s(fd, "reference") });
       const file = fd.get("pop");
       if (file instanceof File && file.size > 0) await addAttachment(db, ctx, "requisition", id, "pop", file);
-    } else if (step === "acquit") {
-      const files = fd.getAll("receipts").filter((f): f is File => f instanceof File && f.size > 0);
-      for (const f of files) await addAttachment(db, ctx, "requisition", id, "acquittal", f);
-      await R.submitAcquittal(db, ctx, id, { actual: s(fd, "actual"), note: s(fd, "note") });
-    } else if (step === "acquittal_decision") await R.decideAcquittal(db, ctx, id, decision === "approve" ? "approve" : "return", s(fd, "comment"));
+    } else if (step === "cancel_remainder") await R.cancelRemainder(db, ctx, id, s(fd, "comment"));
     else return { error: "Unknown step." };
     await afterWrite();
   } catch (e) { return fail(e); }
@@ -266,30 +266,7 @@ export async function decideChangeAction(_: FormState, fd: FormData): Promise<Fo
   return { ok: "Decision recorded." };
 }
 
-// ---------------------------------------------------------------- import and periods
-
-export async function uploadImportAction(_: FormState, fd: FormData): Promise<FormState> {
-  try {
-    const ctx = await ctxOf(fd);
-    const f = fd.get("file");
-    if (!(f instanceof File) || f.size === 0) return { error: "Choose the CSV file to upload." };
-    if (f.size > 2 * 1024 * 1024) return { error: "The CSV is larger than 2 MB. Split it into smaller files." };
-    await M.createImportBatch(db, ctx, f.name, await f.text());
-    await afterWrite();
-  } catch (e) { return fail(e); }
-  revalidatePath(`${base(fd)}/import`);
-  return { ok: "Uploaded. The counter-party has been asked to authorise the import. Nothing affects the loan book until they do." };
-}
-
-export async function decideImportAction(_: FormState, fd: FormData): Promise<FormState> {
-  try {
-    const ctx = await ctxOf(fd);
-    await M.decideImport(db, ctx, s(fd, "id"), s(fd, "decision") === "authorise" ? "authorise" : "decline", s(fd, "comment"));
-    await afterWrite();
-  } catch (e) { return fail(e); }
-  revalidatePath(`${base(fd)}/import`);
-  return { ok: "Decision recorded." };
-}
+// ---------------------------------------------------------------- periods
 
 export async function closePeriodAction(_: FormState, fd: FormData): Promise<FormState> {
   try {
@@ -332,5 +309,57 @@ export async function accountRequestAction(_: FormState, fd: FormData): Promise<
     await afterWrite();
   } catch (e) { return fail(e); }
   revalidatePath(`${base(fd)}/team`);
+  return { ok: msg };
+}
+
+// ---------------------------------------------------------------- historical records
+
+function historyPayload(kind: string, fd: FormData) {
+  if (kind === "payment") return {
+    date: s(fd, "date"), payee: s(fd, "payee"), endSupplier: s(fd, "endSupplier"), projectId: s(fd, "projectId"), categoryId: s(fd, "categoryId"),
+    currency: s(fd, "currency"), amount: s(fd, "amount"), payFrom: (s(fd, "payFrom") === "jv_income" ? "jv_income" : "funding_partner") as "jv_income" | "funding_partner",
+    method: s(fd, "method"), reference: s(fd, "reference"), description: s(fd, "description"),
+  };
+  if (kind === "invoice") return {
+    clientId: s(fd, "clientId"), originalNumber: s(fd, "originalNumber"), fiscalNumber: s(fd, "fiscalNumber"), issueDate: s(fd, "issueDate"),
+    dueDate: s(fd, "dueDate"), currency: s(fd, "currency"), description: s(fd, "description"), amount: s(fd, "amount"),
+    vat: (s(fd, "vat") === "zero" ? "zero" : "standard") as "zero" | "standard", projectId: s(fd, "projectId"),
+  };
+  const inv = all(fd, "alloc_invoice"), amt = all(fd, "alloc_amount");
+  return {
+    clientId: s(fd, "clientId"), date: s(fd, "date"), currency: s(fd, "currency"), amount: s(fd, "amount"), method: s(fd, "method"), reference: s(fd, "reference"),
+    allocations: inv.map((invoiceId, i) => ({ invoiceId, amount: amt[i] ?? "" })).filter((a) => a.invoiceId && a.amount.trim()),
+  };
+}
+
+export async function historyCaptureAction(_: FormState, fd: FormData): Promise<FormState> {
+  let id = s(fd, "id");
+  try {
+    const ctx = await ctxOf(fd);
+    const H = await import("@/services/history");
+    const kind = s(fd, "kind") as "payment" | "invoice" | "receipt";
+    const e = await H.captureEntry(db, ctx, kind, historyPayload(kind, fd), id || undefined);
+    id = e.id;
+    const f = fd.get("file");
+    if (f instanceof File && f.size > 0) await addAttachment(db, ctx, "historical_entry", id, "source_document", f);
+    await afterWrite();
+  } catch (e) { return fail(e); }
+  redirect(`${base(fd)}/history/${id}?saved=1`);
+}
+
+export async function historyDecisionAction(_: FormState, fd: FormData): Promise<FormState> {
+  const id = s(fd, "id");
+  let msg = "";
+  try {
+    const ctx = await ctxOf(fd);
+    const H = await import("@/services/history");
+    const d = s(fd, "decision");
+    if (d === "confirm") { await H.confirmEntry(db, ctx, id); msg = "Confirmed. The entry is now in the books."; }
+    else if (d === "return") { await H.returnEntry(db, ctx, id, s(fd, "note")); msg = "Returned to the Finance Clerk."; }
+    else if (d === "withdraw") { await H.withdrawEntry(db, ctx, id); msg = "Withdrawn."; }
+    else return { error: "Unknown decision." };
+    await afterWrite();
+  } catch (e) { return fail(e); }
+  revalidatePath(`${base(fd)}/history/${id}`);
   return { ok: msg };
 }

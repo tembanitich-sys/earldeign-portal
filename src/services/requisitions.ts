@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DB, Executor } from "@/db";
 import {
-  categories, incomeApplications, projects, receipts, requisitionLines, requisitions, supplierInvoices, supplierPayments, users,
+  attachments, categories, disbursements, incomeApplications, projects, receipts, requisitionLines, requisitions, supplierInvoices, supplierPayments, users,
 } from "@/db/schema";
 import { actingRole, can, requirePerm, type Ctx } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { addDays, parseIsoDate, todayIso } from "@/lib/dates";
+import { parseIsoDate, todayIso } from "@/lib/dates";
 import { assert, DomainError } from "@/lib/errors";
 import { recordEvent } from "@/lib/events";
 import { incomeHeld, post } from "@/lib/ledger";
@@ -15,19 +15,30 @@ import { notify } from "@/lib/notify";
 
 export type RequisitionRow = typeof requisitions.$inferSelect;
 
+/**
+ * Flow (DECISIONS.md 28): requester → (Project Coordinator only: CTO review) → Finance Clerk check
+ * (acknowledged, not approved) → Finance Officer approval → printed and signed on paper, including the
+ * CEO → Finance Clerk uploads the signed copy → disbursement(s), possibly in parts.
+ */
 export const REQ_STATUS_LABEL: Record<string, string> = {
   draft: "Draft",
   cto_review: "Pending CTO review",
-  finance_review: "Pending finance approval",
-  approved: "Approved, awaiting disbursement",
+  clerk_check: "Pending Finance Clerk check",
+  finance_review: "Pending Finance Officer approval",
+  approved: "Approved: awaiting signatures and payment",
+  part_disbursed: "Part disbursed",
+  disbursed: "Disbursed",
   returned: "Returned for correction",
   rejected: "Rejected",
   cancelled: "Cancelled",
-  acquittal_pending: "Disbursed, acquittal pending",
-  closed: "Closed",
+  // Earlier flow, kept so old records still read correctly.
+  acquittal_pending: "Disbursed",
+  closed: "Disbursed",
 };
 
-export const POSTED_STATUSES = ["acquittal_pending", "closed"];
+/** Statuses whose amounts are in the books. */
+export const POSTED_STATUSES = ["part_disbursed", "disbursed", "acquittal_pending", "closed"];
+export const OPEN_STATUSES = ["draft", "returned", "cto_review", "clerk_check", "finance_review", "approved", "part_disbursed"];
 
 export type LineInput = { description: string; quantity: string; unitCost: string };
 
@@ -147,13 +158,13 @@ export async function submitRequisition(db: DB, ctx: Ctx, id: string) {
     const r = await getRequisition(tx, ctx, id);
     assert(r.requesterId === ctx.userId, "Only the person who raised this requisition can submit it.");
     assert(["draft", "returned"].includes(r.status), "This requisition has already been submitted.");
-    // Project Coordinator requisitions always go to the CTO first; there is no direct route to finance.
-    const next = r.requesterRole === "project_coordinator" ? "cto_review" : "finance_review";
+    // Project Coordinator requisitions go to the CTO first; everything then goes to the Finance Clerk's check.
+    const next = r.requesterRole === "project_coordinator" ? "cto_review" : "clerk_check";
     await tx.update(requisitions).set({ status: next, updatedAt: new Date() }).where(eq(requisitions.id, id));
     await recordEvent(tx, ctx, "requisition", id, r.status === "returned" ? "Resubmitted" : "Submitted", r.requesterRole);
     await notify(tx, ctx, {
-      roles: next === "cto_review" ? ["cto"] : ["finance_officer"],
-      title: `${r.number} awaits your review`,
+      roles: next === "cto_review" ? ["cto"] : ["finance_clerk"],
+      title: next === "cto_review" ? `${r.number} awaits your review` : `${r.number} awaits your check`,
       body: `${r.payee}: ${r.currency} ${formatMinor(r.total)}`,
       link: link(ctx, id),
     });
@@ -165,7 +176,7 @@ export async function cancelRequisition(db: DB, ctx: Ctx, id: string) {
   return db.transaction(async (tx) => {
     const r = await getRequisition(tx, ctx, id);
     assert(r.requesterId === ctx.userId, "Only the person who raised this requisition can cancel it.");
-    assert(["draft", "returned", "cto_review", "finance_review"].includes(r.status), "An approved requisition cannot be cancelled.");
+    assert(["draft", "returned", "cto_review", "clerk_check", "finance_review"].includes(r.status), "An approved requisition cannot be cancelled.");
     await tx.update(requisitions).set({ status: "cancelled", updatedAt: new Date() }).where(eq(requisitions.id, id));
     await recordEvent(tx, ctx, "requisition", id, "Cancelled", r.requesterRole);
     await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.cancel", entityType: "requisition", entityId: id });
@@ -181,14 +192,36 @@ export async function ctoReview(db: DB, ctx: Ctx, id: string, decision: Decision
     assert(r.status === "cto_review", "This requisition is not waiting for CTO review.");
     assert(r.requesterId !== ctx.userId, "You cannot review a requisition you raised.");
     if (decision !== "approve") assert(comment?.trim(), "Add a comment explaining what needs to change.");
-    const next = decision === "approve" ? "finance_review" : decision === "return" ? "returned" : "rejected";
+    const next = decision === "approve" ? "clerk_check" : decision === "return" ? "returned" : "rejected";
     await tx.update(requisitions).set({ status: next, updatedAt: new Date() }).where(eq(requisitions.id, id));
-    await recordEvent(tx, ctx, "requisition", id, decision === "approve" ? "Reviewed and forwarded to finance" : decision === "return" ? "Returned for correction" : "Rejected", "cto", comment);
+    await recordEvent(tx, ctx, "requisition", id, decision === "approve" ? "Reviewed and forwarded to the Finance Clerk" : decision === "return" ? "Returned for correction" : "Rejected", "cto", comment);
     await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number}: ${REQ_STATUS_LABEL[next]}`, body: comment, link: link(ctx, id) });
-    if (next === "finance_review") {
-      await notify(tx, ctx, { roles: ["finance_officer"], title: `${r.number} awaits finance approval`, body: `${r.payee}: ${r.currency} ${formatMinor(r.total)}`, link: link(ctx, id) });
+    if (next === "clerk_check") {
+      await notify(tx, ctx, { roles: ["finance_clerk"], title: `${r.number} awaits your check`, body: `${r.payee}: ${r.currency} ${formatMinor(r.total)}`, link: link(ctx, id) });
     }
     await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: `requisition.cto_${decision}`, entityType: "requisition", entityId: id, after: { status: next, comment } });
+  });
+}
+
+/** Finance Clerk checks the requisition (documents, payee, amounts) and acknowledges it, or returns it. Not an approval. */
+export async function clerkCheck(db: DB, ctx: Ctx, id: string, decision: "acknowledge" | "return", comment?: string) {
+  requirePerm(ctx, "clerk_check");
+  return db.transaction(async (tx) => {
+    const r = await getRequisition(tx, ctx, id);
+    assert(r.status === "clerk_check", "This requisition is not waiting for the Finance Clerk's check.");
+    assert(r.requesterId !== ctx.userId, "You cannot check a requisition you raised.");
+    if (decision === "return") assert(comment?.trim(), "Add a comment explaining what needs to change.");
+    const next = decision === "acknowledge" ? "finance_review" : "returned";
+    await tx.update(requisitions).set({
+      status: next, checkedById: decision === "acknowledge" ? ctx.userId : null, checkedAt: decision === "acknowledge" ? new Date() : null, updatedAt: new Date(),
+    }).where(eq(requisitions.id, id));
+    await recordEvent(tx, ctx, "requisition", id, decision === "acknowledge" ? "Checked and acknowledged; forwarded to the Finance Officer" : "Returned for correction", "finance_clerk", comment);
+    if (next === "finance_review") {
+      await notify(tx, ctx, { roles: ["finance_officer"], title: `${r.number} awaits your approval`, body: `${r.payee}: ${r.currency} ${formatMinor(r.total)}`, link: link(ctx, id) });
+    } else {
+      await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number}: returned for correction`, body: comment, link: link(ctx, id) });
+    }
+    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: `requisition.clerk_${decision}`, entityType: "requisition", entityId: id, after: { status: next, comment } });
   });
 }
 
@@ -209,7 +242,9 @@ export async function financeReview(db: DB, ctx: Ctx, id: string, decision: Deci
     await recordEvent(tx, ctx, "requisition", id, label, "finance_officer", opts.comment);
     await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number}: ${REQ_STATUS_LABEL[next]}`, body: opts.comment, link: link(ctx, id) });
     if (next === "approved") {
-      await notify(tx, ctx, { roles: ["finance_clerk"], title: `${r.number} approved for disbursement`, body: `${r.payee}: ${r.currency} ${formatMinor(r.total)}`, link: link(ctx, id) });
+      await notify(tx, ctx, { roles: ["finance_clerk"], title: `${r.number} approved: print for signatures`, body: `Print the requisition, get it signed (including the CEO), upload the signed copy, then record the payment. ${r.payee}: ${r.currency} ${formatMinor(r.total)}`, link: link(ctx, id) });
+    } else if (r.checkedById) {
+      await notify(tx, ctx, { userIds: [r.checkedById], title: `${r.number}: ${REQ_STATUS_LABEL[next]}`, body: opts.comment, link: link(ctx, id) });
     }
     await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: `requisition.finance_${decision}`, entityType: "requisition", entityId: id, after: { status: next, payFrom, comment: opts.comment } });
   });
@@ -234,120 +269,111 @@ async function linkIncomeSources(tx: Executor, r: RequisitionRow, amount: number
   if (left > 0) await tx.insert(incomeApplications).values({ jvId: r.jvId, requisitionId: r.id, receiptId: null, amount: left });
 }
 
-/**
- * Posts the ledger entries a requisition implies in its current state. Used on disbursement and when an
- * authorised change request re-posts a requisition after reversing its previous entries.
- */
-export async function postRequisitionEntries(tx: Executor, r: RequisitionRow, actorId: string, changeRequestId?: string | null) {
-  const date = r.isHistorical ? r.historicalDate! : r.disbursedAt!;
-  const desc = r.isHistorical ? (r.historicalDescription ?? r.payee) : `${r.payee}${r.endSupplier ? ` (for ${r.endSupplier})` : ""}`;
+/** Ledger entries for one payment of `amount` on `date`. JV Income funding posts an offsetting entry. */
+async function postPayment(tx: Executor, r: RequisitionRow, amount: number, date: string, actorId: string, changeRequestId?: string | null, historical = false) {
+  const desc = historical ? (r.historicalDescription ?? r.payee) : `${r.payee}${r.endSupplier ? ` (for ${r.endSupplier})` : ""}`;
   await post(tx, {
-    jvId: r.jvId, entryDate: date, currency: r.currency, type: r.isHistorical ? "opening_balance" : "drawdown",
-    loanDelta: r.total, description: desc, reference: r.number, sourceType: "requisition", sourceId: r.id,
+    jvId: r.jvId, entryDate: date, currency: r.currency, type: historical ? "opening_balance" : "drawdown",
+    loanDelta: amount, description: desc, reference: r.number, sourceType: "requisition", sourceId: r.id,
     createdById: actorId, changeRequestId,
   });
   if (r.payFrom === "jv_income") {
     const held = await incomeHeld(tx, r.jvId, r.currency);
-    if (held < r.total) {
-      throw new DomainError(`Not enough JV income held in ${r.currency}: ${formatMinor(held)} available, ${formatMinor(r.total)} needed. Pay from the funding partner instead, or record the receipt first.`);
+    if (held < amount) {
+      throw new DomainError(`Not enough JV Income held in ${r.currency}: ${formatMinor(held)} available, ${formatMinor(amount)} needed. Fund it from the Loan instead, or record the receipt first.`);
     }
     await post(tx, {
       jvId: r.jvId, entryDate: date, currency: r.currency, type: "income_applied_offset",
-      loanDelta: -r.total, incomeDelta: -r.total, description: `JV income applied to ${r.number}`, reference: r.number,
+      loanDelta: -amount, incomeDelta: -amount, description: `JV Income applied to ${r.number}`, reference: r.number,
       sourceType: "requisition", sourceId: r.id, createdById: actorId, changeRequestId,
     });
-    await tx.update(incomeApplications).set({ active: false }).where(eq(incomeApplications.requisitionId, r.id));
-    await linkIncomeSources(tx, r, r.total);
-  }
-  if (!r.isHistorical && r.status === "closed" && (r.acquittalChange ?? 0) > 0) {
-    const change = r.acquittalChange!;
-    await post(tx, {
-      jvId: r.jvId, entryDate: date > todayIso() ? date : todayIso(), currency: r.currency, type: "advance_refund",
-      loanDelta: r.payFrom === "jv_income" ? 0 : -change,
-      incomeDelta: r.payFrom === "jv_income" ? change : 0,
-      description: `Change returned on ${r.number}`, reference: r.number, sourceType: "requisition", sourceId: r.id,
-      createdById: actorId, changeRequestId,
-    });
+    await linkIncomeSources(tx, r, amount);
   }
 }
 
-export async function disburse(db: DB, ctx: Ctx, id: string, input: { method: string; date: string; reference?: string }) {
+/**
+ * Posts the ledger entries a requisition implies in its current state: one set per disbursement (or the
+ * historical amount). Used when an authorised change request re-posts a requisition after reversing it.
+ */
+export async function postRequisitionEntries(tx: Executor, r: RequisitionRow, actorId: string, changeRequestId?: string | null) {
+  await tx.update(incomeApplications).set({ active: false }).where(eq(incomeApplications.requisitionId, r.id));
+  if (r.isHistorical) {
+    await postPayment(tx, r, r.total, r.historicalDate!, actorId, changeRequestId, true);
+    return;
+  }
+  const paid = await tx.select().from(disbursements).where(eq(disbursements.requisitionId, r.id)).orderBy(asc(disbursements.disbursedOn), asc(disbursements.createdAt));
+  for (const d of paid) await postPayment(tx, r, d.amount, d.disbursedOn, actorId, changeRequestId);
+}
+
+export async function hasSignedCopy(db: Executor, r: RequisitionRow) {
+  const [a] = await db.select({ id: attachments.id }).from(attachments)
+    .where(and(eq(attachments.ownerType, "requisition"), eq(attachments.ownerId, r.id), eq(attachments.kind, "signed_copy"))).limit(1);
+  return Boolean(a);
+}
+
+export async function listDisbursements(db: Executor, requisitionId: string) {
+  return db.select({ d: disbursements, by: users.name }).from(disbursements).innerJoin(users, eq(users.id, disbursements.recordedById))
+    .where(eq(disbursements.requisitionId, requisitionId)).orderBy(asc(disbursements.disbursedOn), asc(disbursements.createdAt));
+}
+
+/**
+ * Finance Clerk records a payment and its value. Needs the signed copy (with the CEO's signature) on file.
+ * A part payment leaves the balance pending; further payments can follow until it is paid in full.
+ */
+export async function disburse(db: DB, ctx: Ctx, id: string, input: { amount: string; method: string; date: string; reference?: string }) {
   requirePerm(ctx, "disburse");
   return db.transaction(async (tx) => {
     const r = await getRequisition(tx, ctx, id);
-    assert(r.status === "approved", "Only approved requisitions can be disbursed.");
+    assert(["approved", "part_disbursed"].includes(r.status), "Only approved requisitions can be disbursed.");
     assert(r.approvedById !== ctx.userId, "The person who approved this requisition cannot also disburse it.");
     assert(r.requesterId !== ctx.userId, "You cannot disburse a requisition you raised.");
+    assert(await hasSignedCopy(tx, r), "Upload the signed copy (signed by all signatories, including the CEO) before recording the payment.");
     assert(["cash", "bank_transfer"].includes(input.method), "Choose cash or bank transfer.");
-    const date = parseIsoDate(input.date, "Disbursement date");
-    assert(date <= todayIso(), "Disbursement date cannot be in the future.");
+    const amount = parsePositiveAmount(input.amount, "Amount paid");
+    const remaining = r.total - r.disbursedTotal;
+    assert(amount <= remaining, `The amount paid cannot exceed the balance pending (${r.currency} ${formatMinor(remaining)}).`);
+    const date = parseIsoDate(input.date, "Payment date");
+    assert(date <= todayIso(), "Payment date cannot be in the future.");
     if (input.method === "bank_transfer") assert(input.reference?.trim(), "Enter the bank transfer reference.");
+    await tx.insert(disbursements).values({ jvId: r.jvId, requisitionId: r.id, amount, disbursedOn: date, method: input.method, reference: input.reference?.trim() || null, recordedById: ctx.userId });
+    const paid = r.disbursedTotal + amount;
+    const full = paid >= r.total;
     const [u] = await tx.update(requisitions).set({
-      status: "acquittal_pending", disbursedById: ctx.userId, disbursedAt: date, disbursementMethod: input.method,
-      disbursementRef: input.reference?.trim() || null, updatedAt: new Date(),
+      status: full ? "disbursed" : "part_disbursed", disbursedTotal: paid, disbursedById: ctx.userId, disbursedAt: date,
+      disbursementMethod: input.method, disbursementRef: input.reference?.trim() || null, updatedAt: new Date(),
     }).where(eq(requisitions.id, id)).returning();
-    await postRequisitionEntries(tx, u, ctx.userId);
-    await recordEvent(tx, ctx, "requisition", id, `Disbursed by ${input.method === "cash" ? "cash" : "bank transfer"}${input.reference ? ` (ref ${input.reference})` : ""}`, "finance_clerk");
+    await postPayment(tx, u, amount, date, ctx.userId);
+    const how = `${input.method === "cash" ? "cash" : "bank transfer"}${input.reference ? `, ref ${input.reference.trim()}` : ""}`;
+    await recordEvent(tx, ctx, "requisition", id, full ? `Paid ${r.currency} ${formatMinor(amount)} (${how}); paid in full` : `Part payment ${r.currency} ${formatMinor(amount)} (${how}); ${formatMinor(r.total - paid)} pending`, "finance_clerk");
     await notify(tx, ctx, {
-      userIds: [r.requesterId], title: `${r.number} disbursed`,
-      body: `Submit the acquittal (receipts and actual spend) by ${addDays(date, ctx.jv.acquittalDays)}.`, link: link(ctx, id),
+      userIds: [r.requesterId], roles: ["finance_officer"], title: full ? `${r.number} paid in full` : `${r.number} part paid`,
+      body: `${r.currency} ${formatMinor(amount)} paid${full ? "" : `; ${formatMinor(r.total - paid)} still pending`}.`, link: link(ctx, id),
     });
-    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.disburse", entityType: "requisition", entityId: id, after: u });
+    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.disburse", entityType: "requisition", entityId: id, after: { amount, date, method: input.method, reference: input.reference, paid } });
     return u;
   });
 }
 
-export async function submitAcquittal(db: DB, ctx: Ctx, id: string, input: { actual: string; note?: string }) {
+/** Finance Officer closes the unpaid balance (or, if nothing was paid, the whole requisition), with a reason. */
+export async function cancelRemainder(db: DB, ctx: Ctx, id: string, reason: string) {
+  requirePerm(ctx, "finance_review");
   return db.transaction(async (tx) => {
     const r = await getRequisition(tx, ctx, id);
-    assert(r.requesterId === ctx.userId || can(ctx, "disburse"), "Only the requester or a Finance Clerk can submit the acquittal.");
-    assert(r.status === "acquittal_pending", "This requisition is not awaiting acquittal.");
-    const actual = parsePositiveAmount(input.actual, "Actual amount spent");
-    if (actual > r.total) {
-      throw new DomainError(`Actual spend exceeds the amount disbursed (${r.currency} ${formatMinor(r.total)}). Record ${formatMinor(r.total)} here and raise a supplementary requisition for the difference.`);
-    }
-    await tx.update(requisitions).set({
-      acquittalActual: actual, acquittalChange: r.total - actual, acquittalNote: input.note?.trim() || null,
-      acquittalSubmittedAt: new Date(), updatedAt: new Date(),
-    }).where(eq(requisitions.id, id));
-    await recordEvent(tx, ctx, "requisition", id, `Acquittal submitted: spent ${formatMinor(actual)}, change ${formatMinor(r.total - actual)}`, can(ctx, "disburse") && r.requesterId !== ctx.userId ? "finance_clerk" : r.requesterRole, input.note);
-    await notify(tx, ctx, { roles: ["finance_officer"], title: `${r.number}: acquittal awaits approval`, link: link(ctx, id) });
-    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.acquittal_submit", entityType: "requisition", entityId: id, after: { actual } });
-  });
-}
-
-export async function decideAcquittal(db: DB, ctx: Ctx, id: string, decision: "approve" | "return", comment?: string) {
-  requirePerm(ctx, "approve_acquittal");
-  return db.transaction(async (tx) => {
-    const r = await getRequisition(tx, ctx, id);
-    assert(r.status === "acquittal_pending" && r.acquittalSubmittedAt, "There is no acquittal to approve yet.");
-    assert(r.requesterId !== ctx.userId, "You cannot approve the acquittal of a requisition you raised.");
-    if (decision === "return") {
-      assert(comment?.trim(), "Explain what is missing from the acquittal.");
-      await tx.update(requisitions).set({ acquittalSubmittedAt: null, updatedAt: new Date() }).where(eq(requisitions.id, id));
-      await recordEvent(tx, ctx, "requisition", id, "Acquittal returned", "finance_officer", comment);
-      await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number}: acquittal returned`, body: comment, link: link(ctx, id) });
-      return;
-    }
-    const [u] = await tx.update(requisitions).set({ status: "closed", updatedAt: new Date() }).where(eq(requisitions.id, id)).returning();
-    if ((u.acquittalChange ?? 0) > 0) {
-      await post(tx, {
-        jvId: u.jvId, entryDate: todayIso(), currency: u.currency, type: "advance_refund",
-        loanDelta: u.payFrom === "jv_income" ? 0 : -u.acquittalChange!,
-        incomeDelta: u.payFrom === "jv_income" ? u.acquittalChange! : 0,
-        description: `Change returned on ${u.number}`, reference: u.number, sourceType: "requisition", sourceId: u.id, createdById: ctx.userId,
-      });
-    }
-    await recordEvent(tx, ctx, "requisition", id, "Acquittal approved, requisition closed", "finance_officer", comment);
-    await notify(tx, ctx, { userIds: [r.requesterId], title: `${r.number} closed`, link: link(ctx, id) });
-    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.acquittal_approve", entityType: "requisition", entityId: id });
+    assert(["approved", "part_disbursed"].includes(r.status), "Only an approved or part-paid requisition has a balance to cancel.");
+    assert(reason?.trim(), "Give a reason for cancelling the balance.");
+    const rest = r.total - r.disbursedTotal;
+    const next = r.disbursedTotal > 0 ? "disbursed" : "cancelled";
+    await tx.update(requisitions).set({ status: next, cancelledRemainder: rest, remainderReason: reason.trim(), updatedAt: new Date() }).where(eq(requisitions.id, id));
+    await recordEvent(tx, ctx, "requisition", id, next === "cancelled" ? "Cancelled before payment" : `Unpaid balance ${r.currency} ${formatMinor(rest)} cancelled`, "finance_officer", reason);
+    await notify(tx, ctx, { userIds: [r.requesterId], roles: ["finance_clerk"], title: `${r.number}: balance cancelled`, body: reason, link: link(ctx, id) });
+    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "requisition.cancel_remainder", entityType: "requisition", entityId: id, after: { rest, reason } });
   });
 }
 
 export async function listRequisitions(db: Executor, ctx: Ctx, filter: { status?: string; mine?: boolean } = {}) {
   const conds = [eq(requisitions.jvId, ctx.jv.id)];
   if (!can(ctx, "view_finance") || filter.mine) conds.push(eq(requisitions.requesterId, ctx.userId));
-  if (filter.status === "open") conds.push(inArray(requisitions.status, ["draft", "returned", "cto_review", "finance_review", "approved", "acquittal_pending"]));
+  if (filter.status === "open") conds.push(inArray(requisitions.status, OPEN_STATUSES));
   else if (filter.status === "historical") conds.push(eq(requisitions.isHistorical, true));
   else if (filter.status) conds.push(eq(requisitions.status, filter.status));
   return db.select({

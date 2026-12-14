@@ -33,8 +33,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ jv: stri
     name = `loan-book-${ctx.jv.code}-${currency}-${todayIso()}.csv`;
   } else if (kind === "requisitions") {
     const list = await listRequisitions(db, ctx);
-    rows = [["number", "status", "historical", "date", "requester", "project", "category", "payee", "end_supplier", "currency", "amount", "pay_from", "actual_spent", "change_returned"],
-      ...list.map(({ r, requester, project, category }) => [r.number, REQ_STATUS_LABEL[r.status], r.isHistorical ? "yes" : "", r.isHistorical ? r.historicalDate : r.disbursedAt ?? r.createdAt.toISOString().slice(0, 10), requester, project, category, r.payee, r.endSupplier, r.currency, minorToInput(r.total), fundingLabel(r.payFrom), minorToInput(r.acquittalActual), minorToInput(r.acquittalChange)])];
+    rows = [["number", "status", "historical", "date", "requester", "project", "category", "payee", "end_supplier", "currency", "amount", "funding", "paid", "balance_pending", "balance_cancelled"],
+      ...list.map(({ r, requester, project, category }) => [r.number, REQ_STATUS_LABEL[r.status], r.isHistorical ? "yes" : "", r.isHistorical ? r.historicalDate : r.disbursedAt ?? r.createdAt.toISOString().slice(0, 10), requester, project, category, r.payee, r.endSupplier, r.currency, minorToInput(r.total), fundingLabel(r.payFrom), minorToInput(r.disbursedTotal), minorToInput(Math.max(0, r.total - r.disbursedTotal - (r.cancelledRemainder ?? 0))), minorToInput(r.cancelledRemainder)])];
     name = `requisitions-${ctx.jv.code}-${todayIso()}.csv`;
   } else if (kind === "invoices") {
     const list = await listInvoices(db, ctx);

@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { can } from "@/lib/access";
 import { fmtDate, todayIso, daysBetween } from "@/lib/dates";
 import { formatMinor } from "@/lib/money";
-import { currencySummaries, myActions, overdueAcquittals, overdueInvoices, taxClearanceWarning } from "@/services/reports";
+import { currencySummaries, myActions, overdueInvoices, pendingPayments, taxClearanceWarning } from "@/services/reports";
 import { Empty, Money, Notice, PageHead, Panel, PeriodContext } from "@/components/ui";
 
 export const metadata = { title: "Dashboard" };
@@ -16,7 +16,7 @@ export default async function Dashboard({ params }: { params: Promise<{ jv: stri
   const actions = (await myActions(db, ctx)).filter((a) => a.count > 0);
   const fin = can(ctx, "view_finance");
   const sums = fin ? await currencySummaries(db, ctx) : [];
-  const acq = fin ? await overdueAcquittals(db, ctx) : [];
+  const pend = fin ? await pendingPayments(db, ctx) : [];
   const inv = fin ? await overdueInvoices(db, ctx) : [];
   const tax = fin ? taxClearanceWarning(ctx) : null;
   return (
@@ -53,12 +53,12 @@ export default async function Dashboard({ params }: { params: Promise<{ jv: stri
 
       {fin ? (
         <div className="grid-2">
-          <Panel title="Overdue acquittals">
-            {acq.length ? (
-              <table className="data"><thead><tr><th>Requisition</th><th>Disbursed</th><th className="num">Days</th><th className="num">Amount</th></tr></thead><tbody>
-                {acq.map((r) => <tr key={r.id}><td><Link href={`${base}/requisitions/${r.id}`}>{r.number}</Link></td><td>{fmtDate(r.disbursedAt)}</td><td className="num">{daysBetween(r.disbursedAt!, todayIso())}</td><td className="num"><Money minor={r.total} currency={r.currency} /></td></tr>)}
+          <Panel title="Payments pending">
+            {pend.length ? (
+              <table className="data"><thead><tr><th>Requisition</th><th>Payee</th><th className="num">Paid</th><th className="num">Balance pending</th></tr></thead><tbody>
+                {pend.map((r) => <tr key={r.id}><td><Link href={`${base}/requisitions/${r.id}`}>{r.number}</Link></td><td>{r.payee}</td><td className="num"><Money minor={r.disbursedTotal} currency={r.currency} /></td><td className="num"><Money minor={r.total - r.disbursedTotal} currency={r.currency} /></td></tr>)}
               </tbody></table>
-            ) : <Empty title="No overdue acquittals" />}
+            ) : <Empty title="Nothing waiting to be paid" />}
           </Panel>
           <Panel title="Overdue invoices">
             {inv.length ? (

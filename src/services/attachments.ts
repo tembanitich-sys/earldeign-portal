@@ -10,8 +10,8 @@ import { getInvoice, getReceipt } from "./income";
 import { getSupplierInvoice } from "./suppliers";
 
 export const ATTACHMENT_KINDS: Record<string, string> = {
-  quotation: "Quotation", supplier_invoice: "Supplier invoice", pop: "Proof of payment", acquittal: "Acquittal receipt",
-  signed_copy: "Signed copy", invoice_pdf: "Invoice PDF", other: "Other",
+  quotation: "Quotation", supplier_invoice: "Supplier invoice", pop: "Proof of payment", acquittal: "Receipt",
+  signed_copy: "Signed copy (all signatures, incl. CEO)", source_document: "Original document", invoice_pdf: "Invoice PDF", other: "Other",
 };
 
 /** Owners: requisition, invoice, receipt, supplier_invoice. Checks the owner belongs to this JV and the user can see it. */
@@ -20,6 +20,7 @@ async function checkOwner(db: Executor, ctx: Ctx, ownerType: string, ownerId: st
   if (ownerType === "invoice") return getInvoice(db, ctx, ownerId);
   if (ownerType === "receipt") return getReceipt(db, ctx, ownerId);
   if (ownerType === "supplier_invoice") return getSupplierInvoice(db, ctx, ownerId);
+  if (ownerType === "historical_entry") return (await import("./history")).getEntry(db, ctx, ownerId);
   throw new DomainError("Unknown document type.");
 }
 

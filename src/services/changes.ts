@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { DB, Executor } from "@/db";
 import {
-  categories, changeRequests, clients, incomeApplications, invoices, projects, receiptAllocations, receipts, requisitionLines,
+  categories, changeRequests, clients, disbursements, incomeApplications, invoices, projects, receiptAllocations, receipts, requisitionLines,
   requisitions, supplierInvoiceLines, supplierInvoices, supplierPayments, users, type Role,
 } from "@/db/schema";
 import { AUTHORISING_ROLES, requirePerm, type Ctx } from "@/lib/access";
@@ -165,6 +165,13 @@ async function precheck(tx: Executor, ctx: Ctx, type: TargetType, id: string, ch
       const lines = await tx.select().from(requisitionLines).where(eq(requisitionLines.requisitionId, id));
       assert(lines.length <= 1, "This requisition has several line items, so the amount cannot be changed as a single figure.");
     }
+    if (changes.amount || changes.date) {
+      const [r] = await tx.select().from(requisitions).where(eq(requisitions.id, id));
+      if (!r.isHistorical) {
+        const paid = await tx.select().from(disbursements).where(eq(disbursements.requisitionId, id));
+        assert(paid.length === 1, "This requisition was paid in several parts, so its amount or date cannot be changed as one figure.");
+      }
+    }
     if (changes.supplierInvoiceId?.to || changes.currency) {
       const siId = String(changes.supplierInvoiceId?.to ?? (await tx.select().from(supplierPayments).where(eq(supplierPayments.requisitionId, id)))[0]?.supplierInvoiceId ?? "");
       if (siId) {
@@ -253,11 +260,18 @@ async function apply(tx: Executor, ctx: Ctx, cr: typeof changeRequests.$inferSel
       await tx.update(incomeApplications).set({ active: false }).where(eq(incomeApplications.requisitionId, r.id));
     }
     const set: Partial<typeof requisitions.$inferInsert> = { updatedAt: new Date() };
-    if (ch.date) { if (r.isHistorical) set.historicalDate = String(to("date")); else set.disbursedAt = String(to("date")); }
+    if (ch.date) {
+      if (r.isHistorical) set.historicalDate = String(to("date"));
+      else { set.disbursedAt = String(to("date")); await tx.update(disbursements).set({ disbursedOn: String(to("date")) }).where(eq(disbursements.requisitionId, r.id)); }
+    }
     if (ch.amount) {
       set.total = Number(to("amount"));
       await tx.update(requisitionLines).set({ unitCost: set.total, lineTotal: set.total, quantity: "1" }).where(eq(requisitionLines.requisitionId, r.id));
-      if (r.acquittalActual !== null) { set.acquittalActual = Math.min(r.acquittalActual, set.total); set.acquittalChange = set.total - set.acquittalActual; }
+      if (!r.isHistorical) {
+        // The single payment becomes the new amount; the requisition is then paid in full.
+        set.disbursedTotal = set.total; set.cancelledRemainder = null; set.status = "disbursed";
+        await tx.update(disbursements).set({ amount: set.total }).where(eq(disbursements.requisitionId, r.id));
+      }
     }
     if (ch.currency) set.currency = String(to("currency"));
     if (ch.payFrom) set.payFrom = String(to("payFrom"));
