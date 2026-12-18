@@ -58,7 +58,8 @@ describe("SPEC section 14 acceptance tests", () => {
     let open = await I.openInvoices(db, w.fo, landFortune);
     expect(open[0].outstanding).toBe(900000);
 
-    await I.recordReceipt(db, w.fc, { clientId: landFortune, receivedDate: todayIso(), currency: "USD", amount: "4500", method: "bank_transfer", bankRef: "LF50", allocations: [{ invoiceId: inv.id, amount: "4500" }] });
+    const _rc = await I.recordReceipt(db, w.fc, { clientId: landFortune, receivedDate: todayIso(), currency: "USD", amount: "4500", method: "bank_transfer", bankRef: "LF50", allocations: [] });
+    await I.allocateReceipt(db, w.fo, _rc.id, [{ invoiceId: inv.id, amount: "4500" }]);
     b = await usd(w);
     open = await I.openInvoices(db, w.fo, landFortune);
     expect(open[0].outstanding).toBe(450000);
@@ -158,12 +159,13 @@ describe("SPEC section 14 acceptance tests", () => {
     await I.createExternalInvoice(db, w.fo, { ...input, sourceSystem: "BusRep / TrackStar" });
   });
 
-  it("11. historical records: captured by the Finance Clerk, live only once the CTO confirms", async () => {
+  it("11. historical payments: captured by the Finance Clerk, live only once the CTO confirms; past invoices and receipts use the normal screens", async () => {
     const w3 = await world();
     const lf = await I.saveClient(db, w3.fo, { name: "Land Fortune" });
     const pay = await H.captureEntry(db, w3.fc, "payment", { date: "2026-10-05", payee: "Vertico", description: "Hosting", currency: "USD", amount: "300", payFrom: "funding_partner", method: "bank_transfer" });
     expect((await usd(w3)).loan).toBe(0);
     await expect(H.captureEntry(db, w3.cto, "payment", { date: "2026-10-05", payee: "X", description: "Y", currency: "USD", amount: "1", payFrom: "funding_partner", method: "cash" })).rejects.toThrow(/permission/);
+    await expect(H.captureEntry(db, w3.fc, "invoice", { clientId: lf.id, originalNumber: "1", fiscalNumber: "1", issueDate: "2026-09-01", currency: "USD", description: "x", amount: "1", vat: "zero" })).rejects.toThrow(/under Invoices/);
     await expect(H.confirmEntry(db, w3.fo, pay.id)).rejects.toThrow(/permission/);
     await H.returnEntry(db, w3.cto, pay.id, "Amount on the voucher is 350");
     await H.captureEntry(db, w3.fc, "payment", { date: "2026-10-05", payee: "Vertico", description: "Hosting", currency: "USD", amount: "350", payFrom: "funding_partner", method: "bank_transfer" }, pay.id);
@@ -171,19 +173,37 @@ describe("SPEC section 14 acceptance tests", () => {
     expect((await usd(w3)).loan).toBe(35000);
     const r = await R.getRequisition(db, w3.fo, out.resultId);
     expect(r.isHistorical && r.historicalDate === "2026-10-05" && r.status === "disbursed").toBe(true);
-    // Invoice then a part payment against it.
-    const inv = await H.captureEntry(db, w3.fc, "invoice", { clientId: lf.id, originalNumber: "INV-17", fiscalNumber: "FD-17", issueDate: "2026-09-01", currency: "USD", description: "System build", amount: "9000", vat: "zero" });
-    const invOut = await H.confirmEntry(db, w3.cto, inv.id);
-    const rc = await H.captureEntry(db, w3.fc, "receipt", { clientId: lf.id, date: "2026-09-20", currency: "USD", amount: "4500", method: "bank_transfer", allocations: [{ invoiceId: invOut.resultId, amount: "4500" }] });
-    expect((await usd(w3)).incomeHeld).toBe(0);
-    await H.confirmEntry(db, w3.cto, rc.id);
+    // A past invoice through the normal screen, keeping its original number; then a part payment.
+    const inv = await I.createInvoice(db, w3.fo, { clientId: lf.id, currency: "USD", issueDate: "2026-09-01", originalRef: "INV-17", lines: [{ description: "System build", quantity: "1", unitPrice: "9000", vatRateBp: 0 }] });
+    await I.issueInvoice(db, w3.fo, inv.id, "FD-17");
+    const rc = await I.recordReceipt(db, w3.fc, { clientId: lf.id, receivedDate: "2026-09-20", currency: "USD", amount: "4500", method: "bank_transfer", allocations: [] });
     expect((await usd(w3)).incomeHeld).toBe(450000);
-    const issued = await I.getInvoice(db, w3.fo, invOut.resultId);
+    await I.allocateReceipt(db, w3.fo, rc.id, [{ invoiceId: inv.id, amount: "4500" }]);
+    const issued = await I.getInvoice(db, w3.fo, inv.id);
     expect(issued.status).toBe("part_paid");
-    expect(issued.fiscalInvoiceNo).toBe("FD-17");
-    await expect(H.confirmEntry(db, w3.cto, rc.id)).rejects.toThrow(/not waiting/);
+    expect(issued.originalRef).toBe("INV-17");
     const report = await H.openingBalanceReport(db, w3.fo);
     expect(report.byCurrency.USD).toBe(35000);
+  });
+
+  it("11b. receipts: the clerk records, the FO allocates; short payment written off; overpayment stays as client credit", async () => {
+    const w = await world();
+    const c = await I.saveClient(db, w.fo, { name: "Acme" });
+    const a = await I.createInvoice(db, w.fo, { clientId: c.id, currency: "USD", issueDate: todayIso(), lines: [{ description: "A", quantity: "1", unitPrice: "1000", vatRateBp: 0 }] });
+    await I.issueInvoice(db, w.fo, a.id, "F-A");
+    const b = await I.createInvoice(db, w.fo, { clientId: c.id, currency: "USD", issueDate: todayIso(), lines: [{ description: "B", quantity: "1", unitPrice: "500", vatRateBp: 0 }] });
+    await I.issueInvoice(db, w.fo, b.id, "F-B");
+    await expect(I.recordReceipt(db, w.fc, { clientId: c.id, receivedDate: todayIso(), currency: "USD", amount: "10", method: "cash", allocations: [{ invoiceId: a.id, amount: "10" }] })).rejects.toThrow(/permission/);
+    const rc = await I.recordReceipt(db, w.fc, { clientId: c.id, receivedDate: todayIso(), currency: "USD", amount: "1200", method: "mobile_money", bankRef: "MP123", allocations: [] });
+    await expect(I.allocateReceipt(db, w.fc, rc.id, [{ invoiceId: a.id, amount: "900" }])).rejects.toThrow(/permission/);
+    await expect(I.allocateReceipt(db, w.fo, rc.id, [{ invoiceId: a.id, amount: "900" }], { invoiceIds: [a.id], reason: "" })).rejects.toThrow(/reason/);
+    await I.allocateReceipt(db, w.fo, rc.id, [{ invoiceId: a.id, amount: "900" }], { invoiceIds: [a.id], reason: "Agreed discount" });
+    expect((await I.getInvoice(db, w.fo, a.id)).status).toBe("paid");
+    await I.allocateReceipt(db, w.fo, rc.id, [{ invoiceId: b.id, amount: "200" }]);
+    expect((await I.getInvoice(db, w.fo, b.id)).status).toBe("part_paid");
+    expect(await I.receiptAllocated(db, rc.id)).toBe(110000);
+    const left = await I.unallocatedReceipts(db, w.fo);
+    expect(left.find((x) => x.rc.id === rc.id)!.unallocated).toBe(10000);
   });
 
   it("12. part payments: balance stays pending; the Finance Officer can cancel the rest; signed copy required", async () => {
@@ -272,7 +292,8 @@ describe("Further rules", () => {
     const inv = await I.createInvoice(db, w.fo, { clientId: c.id, currency: "USD", issueDate: todayIso(), lines: [{ description: "Work", quantity: "1", unitPrice: "100", vatRateBp: 1550 }] });
     expect(inv.total).toBe(11550);
     await I.issueInvoice(db, w.fo, inv.id, "F-1");
-    const rc = await I.recordReceipt(db, w.fc, { clientId: c.id, receivedDate: todayIso(), currency: "USD", amount: "115.50", method: "cash", allocations: [{ invoiceId: inv.id, amount: "115.50" }] });
+    const rc = await I.recordReceipt(db, w.fc, { clientId: c.id, receivedDate: todayIso(), currency: "USD", amount: "115.50", method: "cash", allocations: [] });
+    await I.allocateReceipt(db, w.fo, rc.id, [{ invoiceId: inv.id, amount: "115.50" }]);
     expect((await I.getInvoice(db, w.fo, inv.id)).status).toBe("paid");
     await expect(C.proposeChange(db, w.fo, "receipt", rc.id, { amount: "100" }, "typo")).rejects.toThrow(/allocated/);
   });

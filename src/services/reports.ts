@@ -48,6 +48,10 @@ export async function myActions(db: Executor, ctx: Ctx): Promise<ActionItem[]> {
     items.push({ label: "Approved: print, get signed, pay", count: await countReq("approved"), href: `${base}/requisitions?status=approved` });
     items.push({ label: "Part paid: balance pending", count: await countReq("part_disbursed"), href: `${base}/requisitions?status=part_disbursed` });
   }
+  if (can(ctx, "allocate_receipt")) {
+    const { unallocatedReceipts } = await import("./income");
+    items.push({ label: "Receipts to allocate to invoices", count: (await unallocatedReceipts(db, ctx)).length, href: `${base}/receipts?allocate=1` });
+  }
   if (can(ctx, "capture_history") || can(ctx, "verify_history")) {
     const st = can(ctx, "verify_history") ? "pending" : "returned";
     const [h] = await db.select({ n: sql<string>`count(*)` }).from(historicalEntries).where(and(eq(historicalEntries.jvId, ctx.jv.id), eq(historicalEntries.status, st)));

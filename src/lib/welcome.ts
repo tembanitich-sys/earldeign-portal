@@ -17,15 +17,16 @@ export const ROLE_CAN: Record<Role, string[]> = {
   ],
   finance_officer: [
     "approve, reject or return requisitions after the Finance Clerk's check, and cancel unpaid balances",
-    "issue invoices and credit notes, and record currency conversions",
+    "issue invoices (current or past) and email them to clients, raise credit notes, and record currency conversions",
+    "allocate the receipts the Finance Clerk records to the clients' invoices, writing off short payments where agreed",
     "close months and ask for Finance Clerk accounts",
     "propose and authorise changes to posted records together with the CTO",
   ],
   finance_clerk: [
     "check and acknowledge requisitions before the Finance Officer approves",
     "print approved requisitions for signature (including the CEO), upload the signed copy and record payments, including part payments",
-    "record receipts from clients and allocate them to invoices",
-    "capture historical payments, invoices and receipts for the CTO to confirm",
+    "record money received from clients (current or past) for the Finance Officer to allocate",
+    "capture past payments for the CTO to confirm",
   ],
   partner_viewer: [
     "see the loan book, debtors, requisitions and reports (read-only)",

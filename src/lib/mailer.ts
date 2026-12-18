@@ -54,3 +54,19 @@ export async function sendMail(to: string, subject: string, text: string): Promi
     return false;
   }
 }
+
+/** A document email (e.g. an invoice) with attachments, to and cc lists, and a reply-to. Reports the server's answer. */
+export async function sendDocumentMail(input: {
+  to: string[]; cc?: string[]; replyTo?: string; subject: string; text: string;
+  attachments: { filename: string; content: Buffer; contentType: string }[];
+}): Promise<{ ok: boolean; detail: string }> {
+  const t = getTransport();
+  if (!t) return { ok: false, detail: "Email is not configured on this server." };
+  try {
+    await t.sendMail({ from: process.env.MAIL_FROM ?? "noreply@earldeign.co.zw", to: input.to, cc: input.cc?.length ? input.cc : undefined, replyTo: input.replyTo, subject: input.subject, text: input.text, attachments: input.attachments });
+    return { ok: true, detail: "Sent." };
+  } catch (e) {
+    console.error("[mail] document send failed", e);
+    return { ok: false, detail: (e as Error).message };
+  }
+}

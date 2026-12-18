@@ -15,7 +15,7 @@ export default async function NewHistory({ params, searchParams }: { params: Pro
   const ctx = await requireJv(jv);
   if (!can(ctx, "capture_history")) notFound();
   const { kind = "payment" } = await searchParams;
-  if (!["payment", "invoice", "receipt"].includes(kind)) notFound();
+  if (kind !== "payment") notFound();
   return (
     <>
       <PageHead title={`Capture: ${KIND_LABEL[kind as Kind]}`} crumbs={<Link href={`/j/${jv}/history`}>Historical records</Link>}

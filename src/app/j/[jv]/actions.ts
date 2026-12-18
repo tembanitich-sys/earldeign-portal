@@ -152,7 +152,7 @@ function invoiceInput(fd: FormData): I.InvoiceInput {
   const d = all(fd, "line_desc"), q = all(fd, "line_qty"), u = all(fd, "line_unit"), v = all(fd, "line_vat");
   return {
     clientId: s(fd, "clientId"), projectId: s(fd, "projectId") || null, currency: s(fd, "currency"), issueDate: s(fd, "issueDate"),
-    dueDate: s(fd, "dueDate") || null, notes: s(fd, "notes"), invoiceRequestId: s(fd, "invoiceRequestId") || null,
+    dueDate: s(fd, "dueDate") || null, notes: s(fd, "notes"), originalRef: s(fd, "originalRef") || null, invoiceRequestId: s(fd, "invoiceRequestId") || null,
     lines: d.map((desc, i) => ({ description: desc, quantity: q[i] ?? "1", unitPrice: u[i] ?? "", vatRateBp: Number(v[i] ?? 0) })),
   };
 }
@@ -208,7 +208,7 @@ export async function recordReceiptAction(_: FormState, fd: FormData): Promise<F
     const ctx = await ctxOf(fd);
     const rc = await I.recordReceipt(db, ctx, {
       clientId: s(fd, "clientId"), receivedDate: s(fd, "receivedDate"), currency: s(fd, "currency"), amount: s(fd, "amount"),
-      method: s(fd, "method"), bankRef: s(fd, "bankRef"), allocations: allocations(fd),
+      method: s(fd, "method"), bankRef: s(fd, "bankRef"), allocations: [],
     });
     id = rc.id;
     const f = fd.get("file");
@@ -222,10 +222,29 @@ export async function allocateReceiptAction(_: FormState, fd: FormData): Promise
   const id = s(fd, "id");
   try {
     const ctx = await ctxOf(fd);
-    await I.allocateReceipt(db, ctx, id, allocations(fd));
+    await I.allocateReceipt(db, ctx, id, allocations(fd), { invoiceIds: all(fd, "write_off"), reason: s(fd, "writeOffReason") });
+    await afterWrite();
   } catch (e) { return fail(e); }
   revalidatePath(`${base(fd)}/receipts/${id}`);
   return { ok: "Allocated." };
+}
+
+export async function emailInvoiceAction(_: FormState, fd: FormData): Promise<FormState> {
+  const id = s(fd, "id");
+  let msg = "";
+  try {
+    const ctx = await ctxOf(fd);
+    const { buildPdf } = await import("@/lib/pdf-docs");
+    const { headers } = await import("next/headers");
+    const h = await headers();
+    const app = process.env.APP_URL ?? `https://${h.get("host")}`;
+    const pdf = await buildPdf(ctx, "invoice", id, { app });
+    if (!pdf) return { error: "The invoice PDF could not be made." };
+    const r = await I.emailInvoice(db, ctx, id, { to: s(fd, "to"), cc: s(fd, "cc"), message: s(fd, "message"), pdf: pdf.buf, filename: pdf.filename });
+    msg = `Sent to ${[...r.to, ...r.cc].join(", ")} with ${pdf.filename} attached.`;
+  } catch (e) { return fail(e); }
+  revalidatePath(`${base(fd)}/invoices/${id}`);
+  return { ok: msg };
 }
 
 export async function conversionAction(_: FormState, fd: FormData): Promise<FormState> {

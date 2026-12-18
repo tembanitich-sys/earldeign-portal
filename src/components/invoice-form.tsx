@@ -10,7 +10,7 @@ type Opt = { id: string; name: string };
 
 export function InvoiceForm({ ctx, clients, projects, inv, lines, request }: {
   ctx: Ctx; clients: Opt[]; projects: Opt[];
-  inv?: { id: string; clientId: string; projectId: string | null; currency: string; issueDate: string; dueDate: string | null; notes: string | null };
+  inv?: { id: string; clientId: string; projectId: string | null; currency: string; issueDate: string; dueDate: string | null; notes: string | null; originalRef?: string | null };
   lines?: { description: string; quantity: string; unitPrice: number; vatRateBp: number }[];
   request?: { id: string; clientId: string; projectId: string | null; currency: string; description: string; amount: number; requestedDueDate: string | null };
 }) {
@@ -28,6 +28,7 @@ export function InvoiceForm({ ctx, clients, projects, inv, lines, request }: {
         <div className="form-row">
           <div className="field"><label htmlFor="issueDate">Issue date</label><input id="issueDate" type="date" name="issueDate" defaultValue={inv?.issueDate ?? todayIso()} /></div>
           <div className="field"><label htmlFor="dueDate">Due date</label><input id="dueDate" type="date" name="dueDate" defaultValue={inv?.dueDate ?? request?.requestedDueDate ?? addDays(todayIso(), 30)} /></div>
+          <div className="field"><label htmlFor="originalRef">Original invoice no. (past invoices only)</label><input id="originalRef" name="originalRef" defaultValue={inv?.originalRef ?? ""} /><span className="hint">For an invoice issued before the portal: the number on the original, with its date as the issue date.</span></div>
         </div>
         <InvoiceLines currencies={ctx.jv.currencies} labels={ccyLabels} defaultCurrency={inv?.currency ?? request?.currency} vatRateBp={ctx.jv.vatRateBp} defaultLines={defLines} />
         <div className="field"><label htmlFor="notes">Notes on the invoice</label><textarea id="notes" name="notes" defaultValue={inv?.notes ?? ""} style={{ minHeight: 64 }} /></div>

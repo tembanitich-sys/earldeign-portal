@@ -22,6 +22,7 @@ export type Perm =
   | "create_invoice_request"
   | "issue_invoice"
   | "record_receipt"
+  | "allocate_receipt"
   | "manage_clients"
   | "record_supplier_invoice"
   | "record_conversion"
@@ -36,7 +37,7 @@ const MATRIX: Record<Role, Perm[]> = {
   cto: ["view_finance", "create_requisition", "cto_review", "create_invoice_request", "manage_clients",
     "record_supplier_invoice", "propose_change", "authorise_change", "verify_history", "manage_projects"],
   project_coordinator: ["create_requisition", "create_invoice_request"],
-  finance_officer: ["view_finance", "finance_review", "issue_invoice", "manage_clients",
+  finance_officer: ["view_finance", "finance_review", "issue_invoice", "allocate_receipt", "manage_clients",
     "record_supplier_invoice", "record_conversion", "propose_change", "authorise_change", "close_period", "manage_projects"],
   finance_clerk: ["view_finance", "clerk_check", "disburse", "record_receipt", "manage_clients", "capture_history"],
   partner_viewer: ["view_finance"],

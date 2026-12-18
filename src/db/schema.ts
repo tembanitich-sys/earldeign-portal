@@ -352,6 +352,8 @@ export const invoices = pgTable("invoices", {
   total: money("total").notNull().default(0),
   fiscalInvoiceNo: text("fiscal_invoice_no"),
   status: text("status").notNull().default("draft"),
+  /** For an invoice entered after the fact: its number on the original document. */
+  originalRef: text("original_ref"),
   notes: text("notes"),
   invoiceRequestId: uuid("invoice_request_id"),
   createdById: uuid("created_by_id").notNull().references(() => users.id),

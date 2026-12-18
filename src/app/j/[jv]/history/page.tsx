@@ -18,12 +18,8 @@ export default async function History({ params, searchParams }: { params: Promis
   const base = `/j/${jv}`;
   return (
     <>
-      <PageHead title="Historical records" context="Past payments, invoices and receipts, captured one by one from the files by the Finance Clerk. Each goes into the books only after the CTO confirms it."
-        actions={can(ctx, "capture_history") ? <>
-          <Link className="btn btn-primary" href={`${base}/history/new?kind=payment`}>Capture a payment</Link>
-          <Link className="btn btn-secondary" href={`${base}/history/new?kind=invoice`}>Capture an invoice</Link>
-          <Link className="btn btn-secondary" href={`${base}/history/new?kind=receipt`}>Capture a receipt</Link>
-        </> : null} />
+      <PageHead title="Historical records" context="Past payments, captured one by one from the files by the Finance Clerk. Each goes into the books only after the CTO confirms it. Past invoices are entered under Invoices (with the original date and number) and past receipts under Receipts."
+        actions={can(ctx, "capture_history") ? <Link className="btn btn-primary" href={`${base}/history/new?kind=payment`}>Capture a past payment</Link> : null} />
       <nav className="tabs" aria-label="Filter">{TABS.map(([k, l]) => <Link key={k} href={`${base}/history${k ? `?status=${k}` : "?status="}`} aria-current={status === k ? "page" : undefined}>{l}</Link>)}</nav>
       <Panel flush>
         {rows.length ? (

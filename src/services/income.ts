@@ -133,6 +133,8 @@ export type InvoiceLineInput = { description: string; quantity: string; unitPric
 export type InvoiceInput = {
   clientId: string; projectId?: string | null; currency: string; issueDate: string; dueDate?: string | null;
   notes?: string | null; lines: InvoiceLineInput[]; invoiceRequestId?: string | null;
+  /** Number on the original document, for an invoice entered after the fact. */
+  originalRef?: string | null;
 };
 
 function buildLines(lines: InvoiceLineInput[]) {
@@ -169,7 +171,7 @@ export async function createInvoice(db: DB, ctx: Ctx, input: InvoiceInput) {
     const [inv] = await tx.insert(invoices).values({
       jvId: ctx.jv.id, kind: "native", number, clientId: input.clientId, projectId: input.projectId || null,
       issueDate, dueDate, currency: input.currency, subtotal, vatTotal, total: subtotal + vatTotal,
-      notes: input.notes?.trim() || null, status: "draft", createdById: ctx.userId, invoiceRequestId: ir?.id ?? null,
+      notes: input.notes?.trim() || null, originalRef: input.originalRef?.trim() || null, status: "draft", createdById: ctx.userId, invoiceRequestId: ir?.id ?? null,
     }).returning();
     await tx.insert(invoiceLines).values(lines.map((l) => ({ ...l, invoiceId: inv.id })));
     if (ir) {
@@ -196,7 +198,7 @@ export async function updateDraftInvoice(db: DB, ctx: Ctx, id: string, input: In
     const vatTotal = lines.reduce((s, l) => s + l.lineVat, 0);
     await tx.update(invoices).set({
       clientId: input.clientId, projectId: input.projectId || null, currency: input.currency, issueDate, dueDate,
-      notes: input.notes?.trim() || null, subtotal, vatTotal, total: subtotal + vatTotal,
+      notes: input.notes?.trim() || null, originalRef: input.originalRef?.trim() || null, subtotal, vatTotal, total: subtotal + vatTotal,
     }).where(eq(invoices.id, id));
     await tx.delete(invoiceLines).where(eq(invoiceLines.invoiceId, id));
     await tx.insert(invoiceLines).values(lines.map((l) => ({ ...l, invoiceId: id })));
@@ -294,12 +296,15 @@ export async function refreshInvoiceStatus(db: Executor, invoiceId: string) {
 
 export async function createCreditNote(db: DB, ctx: Ctx, invoiceId: string, input: { amount: string; reason: string; date: string }) {
   requirePerm(ctx, "issue_invoice");
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx) => creditNoteTx(tx, ctx, invoiceId, parsePositiveAmount(input.amount), input.reason, parseIsoDate(input.date, "Credit note date")));
+}
+
+async function creditNoteTx(tx: Executor, ctx: Ctx, invoiceId: string, amount: number, reason: string, date: string) {
+  {
+    const input = { reason };
     const inv = await getInvoice(tx, ctx, invoiceId);
     assert(["issued", "part_paid"].includes(inv.status), "Credit notes can only be raised on issued, unpaid invoices.");
-    const amount = parsePositiveAmount(input.amount);
     assert(input.reason?.trim(), "Give the reason for the credit note.");
-    const date = parseIsoDate(input.date, "Credit note date");
     const s = (await invoiceSettlement(tx, [invoiceId])).get(invoiceId)!;
     const outstanding = inv.total - s.paid - s.credited;
     assert(amount <= outstanding, `The credit note cannot exceed the outstanding amount (${inv.currency} ${formatMinor(outstanding)}).`);
@@ -309,7 +314,7 @@ export async function createCreditNote(db: DB, ctx: Ctx, invoiceId: string, inpu
     await recordEvent(tx, ctx, "invoice", invoiceId, `Credit note ${number}: ${inv.currency} ${formatMinor(amount)}`, "finance_officer", input.reason);
     await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "credit_note.create", entityType: "credit_note", entityId: cn.id, after: cn });
     return cn;
-  });
+  }
 }
 
 // ---------------------------------------------------------------- receipts
@@ -339,7 +344,7 @@ async function allocate(tx: Executor, ctx: Ctx, receipt: typeof receipts.$inferS
     await tx.insert(receiptAllocations).values({ receiptId: receipt.id, invoiceId: inv.id, amount: amt })
       .onConflictDoUpdate({ target: [receiptAllocations.receiptId, receiptAllocations.invoiceId], set: { amount: sql`${receiptAllocations.amount} + ${amt}` } });
     await refreshInvoiceStatus(tx, inv.id);
-    await recordEvent(tx, ctx, "invoice", inv.id, `Payment ${receipt.number} allocated: ${receipt.currency} ${formatMinor(amt)}`, "finance_clerk");
+    await recordEvent(tx, ctx, "invoice", inv.id, `Payment ${receipt.number} allocated: ${receipt.currency} ${formatMinor(amt)}`, "finance_officer");
   }
 }
 
@@ -362,20 +367,50 @@ export async function recordReceipt(db: DB, ctx: Ctx, input: ReceiptInput) {
       jvId: ctx.jv.id, entryDate: date, currency: input.currency, type: "receipt", incomeDelta: amount,
       description: `Receipt from ${client.name}`, reference: number, sourceType: "receipt", sourceId: rc.id, createdById: ctx.userId,
     });
-    await allocate(tx, ctx, rc, input.allocations);
+    // The Finance Clerk records the money; the Finance Officer allocates it to invoices (DECISIONS.md 31).
+    if (input.allocations.some((a) => a.amount?.trim())) {
+      requirePerm(ctx, "allocate_receipt");
+      await allocate(tx, ctx, rc, input.allocations);
+    }
     await recordEvent(tx, ctx, "receipt", rc.id, "Recorded", "finance_clerk");
-    await notify(tx, ctx, { roles: ["cto", "finance_officer"], sms: false, title: `Receipt ${number}: ${input.currency} ${formatMinor(amount)} from ${client.name}`, link: `/j/${ctx.jv.code}/receipts/${rc.id}` });
+    await notify(tx, ctx, { roles: ["finance_officer"], sms: false, title: `Receipt ${number} to allocate: ${input.currency} ${formatMinor(amount)} from ${client.name}`, link: `/j/${ctx.jv.code}/receipts/${rc.id}` });
+    await notify(tx, ctx, { roles: ["cto"], sms: false, title: `Receipt ${number}: ${input.currency} ${formatMinor(amount)} from ${client.name}`, link: `/j/${ctx.jv.code}/receipts/${rc.id}` });
     await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "receipt.create", entityType: "receipt", entityId: rc.id, after: rc });
     return rc;
   });
 }
 
-export async function allocateReceipt(db: DB, ctx: Ctx, receiptId: string, allocs: { invoiceId: string; amount: string }[]) {
-  requirePerm(ctx, "record_receipt");
+/**
+ * Finance Officer allocates a receipt to the client's open invoices. For an invoice paid short, the FO can
+ * write the rest off with a credit note (reason required); otherwise it stays Part paid. Anything not
+ * allocated stays on the receipt as the client's credit, to allocate to a later invoice.
+ */
+export async function allocateReceipt(db: DB, ctx: Ctx, receiptId: string, allocs: { invoiceId: string; amount: string }[], writeOff?: { invoiceIds: string[]; reason: string }) {
+  requirePerm(ctx, "allocate_receipt");
   return db.transaction(async (tx) => {
     const rc = await getReceipt(tx, ctx, receiptId);
+    assert(allocs.some((a) => a.amount?.trim()) || writeOff?.invoiceIds.length, "Enter an amount against at least one invoice.");
     await allocate(tx, ctx, rc, allocs);
+    if (writeOff?.invoiceIds.length) {
+      assert(writeOff.reason?.trim(), "Give the reason for writing off the unpaid balance (it goes on the credit note).");
+      for (const invId of writeOff.invoiceIds) {
+        const inv = await getInvoice(tx, ctx, invId);
+        assert(inv.clientId === rc.clientId, `${inv.number} belongs to a different client.`);
+        const st = (await invoiceSettlement(tx, [invId])).get(invId)!;
+        const rest = inv.total - st.paid - st.credited;
+        if (rest > 0) await creditNoteTx(tx, ctx, invId, rest, `${writeOff.reason.trim()} (balance after ${rc.number})`, rc.receivedDate);
+      }
+    }
+    await recordEvent(tx, ctx, "receipt", rc.id, "Allocated to invoices", "finance_officer");
+    await audit(tx, { actorId: ctx.userId, jvId: ctx.jv.id, action: "receipt.allocate", entityType: "receipt", entityId: rc.id, after: { allocs, writeOff } });
   });
+}
+
+/** Receipts with money not yet allocated to invoices (the clients' credit). */
+export async function unallocatedReceipts(db: Executor, ctx: Ctx) {
+  requirePerm(ctx, "view_finance");
+  const rows = await listReceipts(db, ctx);
+  return rows.filter((r) => r.unallocated > 0);
 }
 
 export async function getReceipt(db: Executor, ctx: Ctx, id: string) {
@@ -439,7 +474,37 @@ export async function listInvoices(db: Executor, ctx: Ctx) {
 
 export async function listReceipts(db: Executor, ctx: Ctx) {
   requirePerm(ctx, "view_finance");
-  return db.select({ rc: receipts, client: clients.name, recordedBy: users.name }).from(receipts)
+  const rows = await db.select({
+    rc: receipts, client: clients.name, recordedBy: users.name,
+    allocated: sql<string>`coalesce((select sum(${receiptAllocations.amount}) from ${receiptAllocations} where ${receiptAllocations.receiptId} = ${receipts.id}), 0)`,
+  }).from(receipts)
     .innerJoin(clients, eq(clients.id, receipts.clientId)).innerJoin(users, eq(users.id, receipts.recordedById))
     .where(eq(receipts.jvId, ctx.jv.id)).orderBy(desc(receipts.receivedDate)).limit(500);
+  return rows.map((r) => ({ ...r, unallocated: r.rc.amount - Number(r.allocated) }));
+}
+
+/** Email an issued invoice (PDF attached) to the client. The caller builds the PDF. */
+export async function emailInvoice(db: DB, ctx: Ctx, id: string, input: { to: string; cc?: string; message: string; pdf: Buffer; filename: string }) {
+  requirePerm(ctx, "issue_invoice");
+  const inv = await getInvoice(db, ctx, id);
+  assert(["issued", "part_paid", "paid"].includes(inv.status), "Only issued invoices can be emailed.");
+  const list = (v?: string) => (v ?? "").split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  const to = list(input.to), cc = list(input.cc);
+  assert(to.length > 0, "Enter the email address to send to.");
+  const bad = [...to, ...cc].find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  assert(!bad, `${bad} is not a valid email address.`);
+  assert(to.length + cc.length <= 10, "Send to at most 10 addresses.");
+  const client = await getClient(db, ctx, inv.clientId);
+  const { sendDocumentMail } = await import("@/lib/mailer");
+  const [me] = await db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, ctx.userId));
+  const r = await sendDocumentMail({
+    to, cc, replyTo: me?.email,
+    subject: `Invoice ${inv.number} from ${ctx.jv.companyName}`,
+    text: input.message.trim() || `Dear ${client.name},\n\nPlease find attached invoice ${inv.number}.\n\nKind regards,\n${me?.name ?? ""}\n${ctx.jv.companyName}`,
+    attachments: [{ filename: input.filename, content: input.pdf, contentType: "application/pdf" }],
+  });
+  if (!r.ok) throw new DomainError(`The email could not be sent: ${r.detail}`);
+  await recordEvent(db, ctx, "invoice", id, `Emailed to ${[...to, ...cc].join(", ")}`, "finance_officer");
+  await audit(db, { actorId: ctx.userId, jvId: ctx.jv.id, action: "invoice.email", entityType: "invoice", entityId: id, after: { to, cc } });
+  return { to, cc };
 }

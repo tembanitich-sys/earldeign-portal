@@ -1,0 +1,1 @@
+ALTER TABLE "invoices" ADD COLUMN "original_ref" text;

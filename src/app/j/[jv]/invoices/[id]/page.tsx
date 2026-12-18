@@ -10,7 +10,8 @@ import { eventsOf, projectsOf } from "@/lib/lookups";
 import { getClient, getInvoice, INVOICE_STATUS_LABEL, invoiceSettlement } from "@/services/income";
 import { listAttachments } from "@/services/attachments";
 import { pendingChangeFor } from "@/services/changes";
-import { invoiceStepAction } from "../../actions";
+import { emailInvoiceAction, invoiceStepAction } from "../../actions";
+import { formatMinor } from "@/lib/money";
 import { ActionForm, AmountInput, Submit } from "@/components/forms";
 import { Attachments, Hidden, Timeline } from "@/components/doc-parts";
 import { Empty, Facts, Money, Notice, PageHead, Panel, Status } from "@/components/ui";
@@ -37,6 +38,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ jv: st
           {inv.kind === "native" ? <a className="btn btn-secondary" href={`/api/pdf/${jv}/invoice/${id}`} target="_blank" rel="noopener">Print PDF</a> : null}
           {fo && inv.status === "draft" ? <Link className="btn btn-secondary" href={`${base}/invoices/${id}/edit`}>Edit draft</Link> : null}
           {can(ctx, "record_receipt") && ["issued", "part_paid"].includes(inv.status) ? <Link className="btn btn-primary" href={`${base}/receipts/new?client=${inv.clientId}&currency=${inv.currency}`}>Record payment</Link> : null}
+          {can(ctx, "allocate_receipt") && ["issued", "part_paid"].includes(inv.status) ? <Link className="btn btn-primary" href={`${base}/receipts?allocate=1&client=${inv.clientId}`}>Allocate a payment</Link> : null}
           {can(ctx, "propose_change") && inv.status !== "draft" && inv.status !== "void" && !pending ? <Link className="btn btn-secondary" href={`${base}/changes/new?type=invoice&id=${id}`}>Propose a change</Link> : null}
         </>} />
       {pending ? <Notice kind="warning" title={`Change pending: ${pending.number}`}><Link href={`${base}/changes/${pending.id}`}>View the change request</Link>.</Notice> : null}
@@ -52,6 +54,18 @@ export default async function InvoicePage({ params }: { params: Promise<{ jv: st
           </ActionForm>
         </Panel>
       ) : null}
+      {fo && inv.kind === "native" && ["issued", "part_paid", "paid"].includes(inv.status) ? (
+        <Panel title="Email this invoice">
+          <ActionForm action={emailInvoiceAction}><Hidden jv={jv} id={id} />
+            <div className="form-row">
+              <div className="field"><label htmlFor="to">To</label><input id="to" name="to" defaultValue={client.email ?? ""} placeholder="accounts@client.co.zw" required /><span className="hint">{client.email ? "From the client record. Separate several addresses with commas." : "No email on the client record: add one under Clients, or type it here."}</span></div>
+              <div className="field"><label htmlFor="cc">Cc (optional)</label><input id="cc" name="cc" /></div>
+            </div>
+            <div className="field"><label htmlFor="message">Message</label><textarea id="message" name="message" style={{ minHeight: 110 }} defaultValue={`Dear ${client.contactPerson || client.name},\n\nPlease find attached invoice ${inv.number} for ${inv.currency} ${formatMinor(inv.total)}${inv.dueDate ? `, due on ${fmtDate(inv.dueDate)}` : ""}.\n\nKind regards,\n${ctx.userName}\n${ctx.jv.companyName}`} /></div>
+            <div className="form-actions"><Submit>Send with PDF attached</Submit><span className="small muted">Replies go to your email address. The send is recorded in the history.</span></div>
+          </ActionForm>
+        </Panel>
+      ) : null}
       <div className="kpis">
         <div className="kpi"><div className="k-label">Invoice total</div><div className="k-value"><span className="ccy">{inv.currency}</span><Money minor={inv.total} /></div></div>
         <div className="kpi"><div className="k-label">Paid</div><div className="k-value"><span className="ccy">{inv.currency}</span><Money minor={st.paid} /></div></div>
@@ -64,6 +78,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ jv: st
             ["Client", <Link key="c" href={`${base}/clients/${client.id}`}>{client.name}</Link>], ["Project", (await projectsOf(ctx, false)).find((p) => p.id === inv.projectId)?.name],
             ["Issue date", fmtDate(inv.issueDate)], ["Due date", fmtDate(inv.dueDate)], ["Fiscal invoice number", inv.fiscalInvoiceNo],
             ...(inv.kind === "external" ? [["Source", `${inv.sourceSystem}, invoice ${inv.externalNumber}`] as [string, React.ReactNode]] : []),
+            ...(inv.originalRef ? [["Original invoice no.", inv.originalRef] as [string, React.ReactNode]] : []),
             ["Notes", inv.notes],
           ]} />
         </Panel>

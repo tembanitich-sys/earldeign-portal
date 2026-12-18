@@ -1,6 +1,6 @@
 /**
- * Historical capture (DECISIONS.md 29). The Finance Clerk, who keeps the paper files, captures past
- * payments, invoices and receipts one at a time. Each entry waits for the CTO, who checks it against the
+ * Historical capture (DECISIONS.md 29, 31). The Finance Clerk, who keeps the paper files, captures past
+ * payments one at a time (invoices and receipts go through the normal screens, backdated). Each entry waits for the CTO, who checks it against the
  * records and confirms it, or returns it with a note. Only a confirmed entry becomes a real requisition,
  * invoice or receipt and moves the loan, income and debtors. Part payments are separate receipts.
  */
@@ -96,7 +96,9 @@ export async function getEntry(db: Executor, ctx: Ctx, id: string) {
 
 export async function captureEntry(db: DB, ctx: Ctx, kind: Kind, payload: Payload, id?: string) {
   requirePerm(ctx, "capture_history");
-  assert(["payment", "invoice", "receipt"].includes(kind), "Choose what you are capturing.");
+  // Since 18 Dec 2026 only past payments are captured here; past invoices and receipts go through the
+  // normal Invoices and Receipts screens, backdated (DECISIONS.md 31). Earlier entries still read and confirm.
+  assert(kind === "payment" || Boolean(id), "Past invoices are entered under Invoices, and past receipts under Receipts.");
   return db.transaction(async (tx) => {
     const c = await check(tx, ctx, kind, payload);
     let e;
